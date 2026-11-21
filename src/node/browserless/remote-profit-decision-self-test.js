@@ -6,6 +6,8 @@ const os = require('os');
 const path = require('path');
 const { createBrowserlessActionAdapter } = require('./action-adapter');
 const { createEasyKillPlayerTracker } = require('./easy-kill-player-tracker');
+const { panelTargetRolesCore } = require('./panel-presentation');
+const { targetAuthoritySourceTextCore } = require('./web-panel');
 const { combatTargetAdmissionCore } = require('../../strategy/combat-target-selection');
 const {
   buildBrowserlessStrategyInput,
@@ -2658,8 +2660,10 @@ function assertOrdinaryProfitEscortContinuity() {
   assert(Number(maintained.combat?.movement?.profitEscort?.missionProgress) > 0);
   assert(Number(maintained.profit?.mission?.netProgressCm) > 0);
 
+  const expiredAdapter = createBrowserlessDecisionAdapter(decisionOptions);
+  expiredAdapter.patchState(adapter.getState());
   const heldPastOrdinaryGap = decide(
-    adapter,
+    expiredAdapter,
     escortState(
       fullStaminaSelf({ x: 500 }),
       [escortCombatTarget({ x: 7400, firing: false })],
@@ -2670,12 +2674,16 @@ function assertOrdinaryProfitEscortContinuity() {
     decisionOptions
   );
   assert.strictEqual(heldPastOrdinaryGap.action?.kind, 'combat-live');
-  assert.strictEqual(heldPastOrdinaryGap.profit?.mission?.targetId, '42');
-  assert.strictEqual(heldPastOrdinaryGap.profit?.mission?.highValue, false);
+  assert.strictEqual(heldPastOrdinaryGap.profit?.mission, null);
   assert(Number(heldPastOrdinaryGap.profit?.missingEnemyHold?.ageMs) > 1800);
   assert.strictEqual(heldPastOrdinaryGap.profit?.missingEnemyHold?.continuityHold, true);
-  assert.strictEqual(heldPastOrdinaryGap.profit?.missingEnemyHold?.releaseReason, '');
-  assert.strictEqual(heldPastOrdinaryGap.combat?.movement?.profitEscort?.maintained, true);
+  assert.strictEqual(heldPastOrdinaryGap.profit?.missingEnemyHold?.releaseReason, 'missing-hold-expired');
+  assert.strictEqual(heldPastOrdinaryGap.combat?.profitEscortContinuity?.active, null);
+  assert.strictEqual(heldPastOrdinaryGap.combat?.target?.userId, 8);
+  assert.strictEqual(heldPastOrdinaryGap.combat?.target?.primaryTargetId, '');
+
+  decide(adapter, escortState(fullStaminaSelf({ x: 500 }),
+    [lowProfit, escortCombatTarget({ x: 7400 })], 4), 3100, null, decisionOptions);
 
   const highProfit = ordinaryProfitTarget(77, 30000, 77);
   const switchPending = decide(
@@ -2858,7 +2866,7 @@ function assertOrdinaryProfitEscortContinuity() {
   const unaffordable = decide(
     unaffordableAdapter,
     escortState(exhaustedSelf, [escortCombatTarget({ firing: false })], 3),
-    3100,
+    2800,
     null,
     immediateSwitchOptions
   );
@@ -2974,6 +2982,78 @@ function assertOrdinaryProfitEscortContinuity() {
     plannerSyncAdapter.getState().profitEscortContinuityLastRelease?.releaseReason,
     'profit-mission-replaced'
   );
+}
+
+function assertMissingEscortPositionExpires() {
+  const missionOf = decision => decision.profit?.mission ?? decision.combat?.profitMission ?? null;
+  for (const realtime of [false, true]) {
+    const options = {
+      userId: 7, controlMode: 'profit-live', combatEnabled: true,
+      dynamicProfitThresholdEnabled: false, singleCoinBaitEnabled: false,
+      opportunitySwitchConfirmFrames: 1, finalActionArbitrationHoldMs: 0,
+      enemyMissingHoldMs: 1800, easyKillPlayers: [{ userId: 42, score: 2 }]
+    };
+    const adapter = createBrowserlessDecisionAdapter(options);
+    const step = (at, entities, selfX = 0, remote = null) => {
+      const input = escortState(fullStaminaSelf({ x: selfX }), entities, Math.round(at / 50));
+      return realtime && at > 1100 && at !== 5900
+        ? adapter.evaluateRealtime(input, { ...options, nowMs: at, remoteProfitBatch: remote })
+        : decide(adapter, input, at, remote, options);
+    };
+    const primary = ordinaryProfitTarget(42, 21000, 4000, {
+      active: true, current_join_mode: 'Active', vx: 50,
+      stamina_5s_remaining_milli: 5000
+    });
+    step(1000, [primary]);
+    const defender = escortCombatTarget({ firing: true });
+    step(1100, [primary, defender]);
+    const moved = { ...primary, x: 30000 };
+    const visible = step(4000, [moved, defender]);
+    assert.strictEqual(missionOf(visible)?.navigationTarget?.x, 30000,
+      JSON.stringify({ realtime, kind: visible.kind, reason: visible.reason, mission: visible.profit?.mission?.targetId }));
+
+    const missing = step(4100, [defender]);
+    const mission = missionOf(missing);
+    assert.strictEqual(mission?.navigationTarget?.cachedNavigationOnly, true);
+    assert.strictEqual(mission?.navigationTarget?.authority, 'last-realtime-position');
+    assert.strictEqual(mission?.navigationTarget?.x, 30000, 'use latest sighting, not selection coordinates');
+    assert.strictEqual(mission?.navigationTargetRealtimeObservedAt, 4000);
+    const roles = panelTargetRolesCore(missing);
+    assert.strictEqual(roles.primary?.userId, 42);
+    assert.strictEqual(targetAuthoritySourceTextCore(roles.primary.authority, roles.primary), 'WS最后位置');
+    assert.strictEqual(targetAuthoritySourceTextCore('last-realtime-position'), 'WS最后位置');
+
+    const boundary = step(5800, [defender]);
+    assert.strictEqual(missionOf(boundary)?.targetId, '42', 'hold lasts from the latest actual sighting');
+    assert.strictEqual(missionOf(boundary)?.navigationTargetRealtimeObservedAt, 4000);
+    const snapshotAdapter = createBrowserlessDecisionAdapter(options);
+    snapshotAdapter.patchState(adapter.getState());
+    const newerSnapshot = batch(remoteCandidate({
+      userId: 42, x: 60000, drop: 4000, active: true,
+      classification: 'easy-kill-active', easyKillScore: 2,
+      expectedReward: 3600, baseScore: 1000000, adjustedScore: 1000000
+    }), { observedAtMs: 5801, generation: 4, realtimeSupersededIds: ['42'] });
+    const handedOff = decide(snapshotAdapter,
+      escortState(fullStaminaSelf(), [defender], 117), 5801, newerSnapshot, options);
+    assert.strictEqual(missionOf(handedOff)?.type, 'remote-player-navigation');
+    assert.strictEqual(missionOf(handedOff)?.navigationTarget?.x, 60000);
+    assert.strictEqual(missionOf(handedOff)?.navigationTarget?.authority, 'snapshot-navigation');
+    assert.strictEqual(handedOff.combat?.target?.userId, 8);
+    const expired = step(5801, [defender], 30000);
+    assert.strictEqual(missionOf(expired), null);
+    assert.strictEqual(expired.combat?.target?.userId, 8, 'defensive combat survives navigation expiry');
+    assert.strictEqual(expired.combat?.target?.primaryTargetId, '');
+    assert.strictEqual(panelTargetRolesCore(expired).primary, null);
+    assert.strictEqual(expired.combat?.profitEscortContinuity?.active, null);
+    assert.notStrictEqual(expired.action?.target?.userId, 42);
+
+    const returned = step(5900, [{ ...moved, x: 60000 }, defender], 30000);
+    assert.strictEqual(missionOf(returned)?.navigationTarget?.cachedNavigationOnly, false,
+      JSON.stringify({ realtime, reason: returned.reason, mission: missionOf(returned), suppression: adapter.getState().easyKillTargetSuppressions }));
+    assert.strictEqual(missionOf(returned)?.navigationTarget?.authority, 'realtime');
+    assert.strictEqual(missionOf(returned)?.selectedAt, 5900);
+    assert.strictEqual(missionOf(returned)?.navigationTarget?.x, 60000);
+  }
 }
 
 function assertAfkProfitIgnoresOffLaneActiveBystander() {
@@ -3581,6 +3661,7 @@ function runRemoteProfitDecisionSelfTest() {
 
   assertInvulnerableProfitEscortArbitration();
   assertOrdinaryProfitEscortContinuity();
+  assertMissingEscortPositionExpires();
   assertAfkProfitIgnoresOffLaneActiveBystander();
   const adapter = createBrowserlessDecisionAdapter({
     userId: 7,
@@ -4497,7 +4578,7 @@ function runRemoteProfitDecisionSelfTest() {
   assert.strictEqual(lowDropDecision.profit?.postKillCoinSuppression?.removedCount, 1);
   assert.strictEqual(lowDropDecision.stateful.profitMission?.targetId, '99');
 
-  return { ok: true, cases: 126 + coinCenterBoundary.cases };
+  return { ok: true, cases: 128 + coinCenterBoundary.cases };
 }
 
 if (require.main === module) {

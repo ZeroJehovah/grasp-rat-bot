@@ -8200,7 +8200,7 @@ function profitMissionNavigationTarget(choice) {
   const source = profitMissionChoiceSource(choice);
   if (type === 'coin') return summarizeCoin(source);
   if (type === 'remote-player-navigation') return remoteProfitActionTarget(choice);
-  return summarizeTarget(source);
+  return summarizeEnemyOpportunityTarget(choice);
 }
 
 function profitMissionChoiceIsHighValue(choice, options = {}) {
@@ -8299,6 +8299,11 @@ function buildProfitMissionFromChoice(choice, input = {}, previous = null, optio
   if (!type || !key || !point || !navigationTarget) return null;
   const nowMs = Number.isFinite(Number(input.nowMs)) ? Number(input.nowMs) : Date.now();
   const same = previous && String(previous.key || '') === key;
+  const cachedEnemy = type === 'enemy' && navigationTarget.cachedNavigationOnly === true;
+  const realtimeObservedAt = cachedEnemy && same
+    ? realtimeEnemyMissionObservedAt(previous)
+    : null;
+  if (realtimeObservedAt !== null) navigationTarget.realtimePositionObservedAtMs = realtimeObservedAt;
   const preserveArrival = Boolean(
     same
       && isOrdinarySnapshotProfitMissionCore(previous)
@@ -8330,7 +8335,8 @@ function buildProfitMissionFromChoice(choice, input = {}, previous = null, optio
     highValue: profitMissionChoiceIsHighValue(choice, options)
       || Boolean(same && previous.highValue === true),
     selectedAt: same ? Number(previous.selectedAt || nowMs) : nowMs,
-    lastConfirmedAt: nowMs,
+    lastConfirmedAt: cachedEnemy && same ? previous.lastConfirmedAt : nowMs,
+    navigationTargetRealtimeObservedAt: realtimeObservedAt,
     expiresAt: same && Number(previous.expiresAt || 0) > nowMs
       ? Number(previous.expiresAt)
       : nowMs + profitMissionTtlMs(options),
@@ -8459,10 +8465,12 @@ function refreshProfitMissionRealtimeNavigationPosition(mission = {}, target = n
     y,
     vx: numberOrNull(target.vx) ?? previous.vx ?? null,
     vy: numberOrNull(target.vy) ?? previous.vy ?? null,
+    ...(mission.type === 'enemy' ? { authority, cachedNavigationOnly: false } : {}),
     positionSource: 'realtime',
     realtimePositionObservedAtMs: nowMs
   };
   mission.navigationPositionAuthority = 'realtime-visible';
+  if (mission.type === 'enemy') mission.navigationAuthority = authority;
   mission.navigationTargetRealtimeObservedAt = nowMs;
   return true;
 }
@@ -8514,6 +8522,21 @@ function clearExpiredRealtimeEnemyMissionState(stateful = {}, mission = {}, reas
   return clearProfitMission(stateful, reason);
 }
 
+function realtimeEnemyMissionObservedAt(mission = {}) {
+  const choice = mission.choice || {};
+  return numberOrNull(
+    mission.navigationTargetRealtimeObservedAt
+      ?? mission.navigationTarget?.realtimePositionObservedAtMs
+      ?? mission.heldRewardObservedAt
+      ?? choice.heldRewardObservedAt
+      ?? mission.lastSeenAt
+      ?? choice.lastSeenAt
+      ?? choice.at
+      ?? mission.lastConfirmedAt
+      ?? mission.selectedAt
+  );
+}
+
 function realtimeEnemyMissionMissingState(input = {}, mission = {}, nowMs = Date.now(), options = {}) {
   if (String(mission?.type || '') !== 'enemy') return null;
   const missionId = profitMissionTargetId(mission);
@@ -8540,19 +8563,8 @@ function realtimeEnemyMissionMissingState(input = {}, mission = {}, nowMs = Date
     || String(source.authority || mission.navigationAuthority || '') === 'realtime'
     || source.realtimeActiveProvenance === true;
   const holdMs = Math.max(0, Number(options.enemyMissingHoldMs ?? 1800));
-  const observedAt = numberOrNull(
-    mission.heldRewardObservedAt
-      ?? choice.heldRewardObservedAt
-      ?? mission.lastSeenAt
-      ?? choice.lastSeenAt
-      ?? choice.at
-      ?? mission.lastConfirmedAt
-      ?? mission.selectedAt
-  );
-  const provenanceExpiresAt = numberOrNull(
-    mission.heldProvenanceExpiresAt
-      ?? choice.heldProvenanceExpiresAt
-  );
+  const observedAt = realtimeEnemyMissionObservedAt(mission);
+  const provenanceExpiresAt = observedAt === null ? null : observedAt + holdMs;
   const ageMs = observedAt === null ? null : Math.max(0, nowMs - observedAt);
   const escortContinuity = activeProfitEscortContinuityForMission(
     options.decisionState || options.stateful || {},
@@ -8565,10 +8577,10 @@ function realtimeEnemyMissionMissingState(input = {}, mission = {}, nowMs = Date
     // Keep that route bounded by the same last-seen clock instead of allowing
     // the high-value mission TTL to turn a stale target into an open-ended
     // navigation lock. A missing timestamp is not evidence of a live target.
-    const expired = !continuityHold && (holdMs <= 0
+    const expired = holdMs <= 0
       || (provenanceExpiresAt !== null && provenanceExpiresAt < nowMs)
       || ageMs === null
-      || ageMs > holdMs);
+      || ageMs > holdMs;
     return {
       missing: true,
       expired,
@@ -8582,9 +8594,12 @@ function realtimeEnemyMissionMissingState(input = {}, mission = {}, nowMs = Date
       reason: expired ? 'mission-provenance-expired' : 'non-realtime-mission-provenance'
     };
   }
-  const expired = !continuityHold && (holdMs <= 0
+  // Escort continuity preserves a route, not the freshness of a missing
+  // player's coordinates. Its engagement/mission TTL cannot renew a sighting.
+  const expired = holdMs <= 0
     || (provenanceExpiresAt !== null && provenanceExpiresAt < nowMs)
-    || (ageMs !== null && ageMs > holdMs));
+    || ageMs === null
+    || ageMs > holdMs;
   return {
     missing: true,
     expired,
@@ -8758,6 +8773,12 @@ function reconcileProfitMissionState(input = {}, stateful = {}, options = {}, re
   if (missingRealtimeEnemy?.expired) {
     clearExpiredRealtimeEnemyMissionState(stateful, mission, missingRealtimeEnemy.reason);
     return null;
+  }
+  if (missingRealtimeEnemy?.missing && mission.navigationTarget) {
+    mission.navigationTarget.cachedNavigationOnly = true;
+    mission.navigationTarget.authority = 'last-realtime-position';
+    mission.navigationAuthority = 'last-realtime-position';
+    mission.navigationPositionAuthority = 'last-realtime-position';
   }
   const remoteState = profitMissionRemoteState(input, mission, nowMs, remoteProfit, stateful, options);
   if (remoteState.invalidated) {
@@ -9531,7 +9552,9 @@ function buildOpportunityDecision(input, stateful = {}, options = {}) {
   let missingEnemyHold = null;
   if (current?.type === 'enemy' && !currentEnemyPresent) {
     const currentMission = stateful.profitMission || null;
-    const escortContinuity = currentMission && profitMissionMatchesChoice(currentMission, current)
+    const matchingMission = currentMission && profitMissionMatchesChoice(currentMission, current)
+      ? currentMission : null;
+    const escortContinuity = matchingMission
       ? activeProfitEscortContinuityForMission(stateful, currentMission, input.nowMs)
       : null;
     const continuityHold = Boolean(escortContinuity);
@@ -9548,14 +9571,17 @@ function buildOpportunityDecision(input, stateful = {}, options = {}) {
       || (current.heldCandidateSource === 'realtime-visible'
         && profitMissionIsEstablishedRealtimeActive(currentMission));
     const currentMissingHoldMs = enemyMissingHoldMs;
-    const ageMs = Math.max(0, input.nowMs - enemyLastSeenAt);
+    const positionObservedAt = matchingMission
+      ? realtimeEnemyMissionObservedAt(matchingMission) : enemyLastSeenAt;
+    const ageMs = positionObservedAt === null ? Infinity : Math.max(0, input.nowMs - positionObservedAt);
+    const cachedPoint = matchingMission?.navigationTarget || current;
     const cachedTarget = {
       type: 'enemy',
       userId: current.id,
       id: current.id,
-      x: Number(current.x),
-      y: Number(current.y),
-      distance: distanceBetween(input.self, current),
+      x: Number(cachedPoint.x),
+      y: Number(cachedPoint.y),
+      distance: distanceBetween(input.self, cachedPoint),
       hp: numberOrNull(current.targetHp),
       active: Boolean(current.targetActive),
       joinModeActive: currentIsEstablishedRealtimeActive,
@@ -9574,16 +9600,16 @@ function buildOpportunityDecision(input, stateful = {}, options = {}) {
     const heldCandidateSource = String(current.heldCandidateSource || '');
     const heldRewardSource = String(current.heldRewardSource || '');
     const heldRewardObservedAt = numberOrNull(current.heldRewardObservedAt);
-    const heldProvenanceExpiresAt = numberOrNull(current.heldProvenanceExpiresAt);
-    const positionComplete = Number.isFinite(Number(current.x)) && Number.isFinite(Number(current.y));
+    const heldProvenanceExpiresAt = positionObservedAt === null ? null : positionObservedAt + currentMissingHoldMs;
+    const positionComplete = Number.isFinite(Number(cachedPoint.x)) && Number.isFinite(Number(cachedPoint.y));
     const provenanceComplete = heldCandidateSource === 'realtime-visible'
       && Boolean(heldRewardSource)
       && current.heldRewardKnown === true
       && heldRewardObservedAt !== null
       && heldProvenanceExpiresAt !== null;
     const provenanceFresh = provenanceComplete
-      && (continuityHold || (heldProvenanceExpiresAt >= input.nowMs
-        && input.nowMs - heldRewardObservedAt <= enemyMissingHoldMs));
+      && heldProvenanceExpiresAt >= input.nowMs
+      && ageMs <= currentMissingHoldMs;
     const heldThresholdEligible = heldReward !== null
       && heldReward > 0
       && heldStaminaCost !== null
@@ -9602,8 +9628,8 @@ function buildOpportunityDecision(input, stateful = {}, options = {}) {
     // Cached pricing must never revive a dead/protected/ineligible candidate.
     if (observedCurrent && (!continuityHold || observedCurrent.alive === false
       || observedCurrent.whitelisted)) releaseReason = 'held-visible-target-ineligible';
-    else if (!continuityHold && currentMissingHoldMs <= 0) releaseReason = 'missing-hold-disabled';
-    else if (!continuityHold && ageMs > currentMissingHoldMs) releaseReason = 'missing-hold-expired';
+    else if (currentMissingHoldMs <= 0) releaseReason = 'missing-hold-disabled';
+    else if (ageMs > currentMissingHoldMs) releaseReason = 'missing-hold-expired';
     else if (!positionComplete) releaseReason = 'held-position-incomplete';
     else if (heldReward === null || heldReward <= 0 || current.heldRewardKnown !== true) releaseReason = 'held-reward-unknown';
     else if (!provenanceComplete) releaseReason = 'held-provenance-incomplete';
@@ -9623,9 +9649,7 @@ function buildOpportunityDecision(input, stateful = {}, options = {}) {
       continuityExpiresAt: continuityHold ? Number(escortContinuity.expiresAt || 0) : null,
       engagementGeneration: continuityHold ? String(escortContinuity.engagementGeneration || '') : '',
       ageMs,
-      holdMs: continuityHold
-        ? Math.max(0, Number(escortContinuity.expiresAt || input.nowMs) - input.nowMs)
-        : currentMissingHoldMs,
+      holdMs: currentMissingHoldMs,
       releaseReason,
       replacementCandidate: null
     };
