@@ -85,6 +85,7 @@ function createInitialDecisionState(options = {}) {
     opportunityChoice: cloneJson(options.opportunityChoice || options.currentOpportunity || null),
     opportunitySwitchLock: cloneJson(options.opportunitySwitchLock || options.switchLock || null),
     profitMission: cloneJson(options.profitMission || null),
+    profitTargetVisibility: asRecord(options.profitTargetVisibility),
     completedProfitTargets: asRecord(options.completedProfitTargets),
     completedProfitKillEvidence: asRecord(options.completedProfitKillEvidence),
     // Profit completion tombstones are versioned by the realtime server tick

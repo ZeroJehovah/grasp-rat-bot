@@ -44,6 +44,11 @@ const {
   freshestProfitTargetPositionCore
 } = require('../../strategy/profit-target-distance-correction');
 const {
+  observeProfitTargetVisibilityCore,
+  profitTargetAbsenceBlocksSnapshotCore,
+  mergeProfitTargetVisibilityCore
+} = require('../../strategy/profit-target-visibility');
+const {
   DEFAULT_REMOTE_PROFIT_TARGET_CONFIG,
   remoteProfitApproachDistanceCm,
   remoteProfitApproachEtaMs,
@@ -2253,6 +2258,7 @@ function advanceProfitTickEpoch(stateful = {}, realtimeTick, options = {}) {
     // resurrected after the server's daily tick reset.
     stateful.completedProfitTargets = {};
     stateful.completedProfitKillEvidence = {};
+    stateful.profitTargetVisibility = {};
     stateful.persistentCoinObservations = {};
     stateful.persistentCoinSnapshotIdentity = '';
   }
@@ -7738,6 +7744,45 @@ function realtimeProfitAuthorityIds(input = {}, options = {}) {
 
 const PROFIT_TARGET_REALTIME_POSITION_LIMIT = 64;
 
+function observeProfitTargetVisibility(input = {}, stateful = {}, options = {}) {
+  const tick = positiveTick(input.realtime?.tick);
+  const frameAgeMs = numberOrNull(input.realtime?.frameAgeMs);
+  if (!input.self || !['realtime', 'native'].includes(input.self.authority)
+    || tick === null || frameAgeMs === null || frameAgeMs < 0 || frameAgeMs > 500) return;
+  const atMs = Number(input.nowMs) - frameAgeMs;
+  if (!Number.isFinite(atMs)) return;
+  const tickEpoch = advanceProfitTickEpoch(stateful, tick, options);
+  const records = stateful.profitTargetVisibility || (stateful.profitTargetVisibility = {});
+  const targets = new Map();
+  const presentIds = new Set();
+  const nativeEntities = input.rawRealtime?.entities || input.panelVisibleTargets || input.visibleTargets || [];
+  const selfId = easyKillTargetUserId(input.self);
+  for (const target of nativeEntities) {
+    const id = easyKillTargetUserId(target);
+    if (id === null || id === selfId) continue;
+    presentIds.add(String(id));
+    if (target?.authority && !['realtime', 'native'].includes(target.authority)) continue;
+    targets.set(String(id), { x: target.x, y: target.y, alive: isAliveEntity(target) });
+  }
+  const visibility = { tick, atMs, tickEpoch, self: input.self,
+    visibleRadiusCm: Math.min(DEFAULT_OPPORTUNITY_VISIBLE_DISTANCE, opportunityVisibleDistance(options)) };
+  for (const id of new Set([...Object.keys(records), ...targets.keys()])) {
+    const record = observeProfitTargetVisibilityCore(records[id], {
+      ...visibility, present: presentIds.has(id), target: targets.get(id)
+    });
+    if (record) records[id] = record;
+    else delete records[id];
+  }
+  if (Object.keys(records).length > 256) {
+    const priorityIds = new Set((input.remoteProfitBatch?.candidates || []).map(candidate => String(easyKillTargetUserId(candidate))));
+    priorityIds.add(profitMissionTargetId(stateful.profitMission));
+    stateful.profitTargetVisibility = Object.fromEntries(Object.entries(records)
+      .sort((a, b) => Number(priorityIds.has(b[0])) - Number(priorityIds.has(a[0]))
+        || Math.max(b[1].seenAtMs, b[1].absentAtMs || 0) - Math.max(a[1].seenAtMs, a[1].absentAtMs || 0))
+      .slice(0, 256));
+  }
+}
+
 // Remember where realtime/native observation last saw each player so a remote
 // snapshot candidate for the same player can be scored from that fresher
 // position. A snapshot batch can be minutes old; a player who just left the
@@ -7878,6 +7923,15 @@ function remoteProfitCandidateInput(input, options = {}, stateful = {}) {
       continue;
     }
     const id = String(userId);
+    if (profitTargetAbsenceBlocksSnapshotCore(stateful.profitTargetVisibility?.[id], candidate, {
+      tickEpoch, snapshotTick: batchTick, self: input.self,
+      realtimeTick: positiveTick(input.realtime?.tick),
+      visibleRadiusCm: Math.min(DEFAULT_OPPORTUNITY_VISIBLE_DISTANCE, opportunityVisibleDistance(options))
+    })) {
+      result.invalidatedIds.push(id);
+      reject('realtime-in-view-disappearance');
+      continue;
+    }
     if (easyKillBlockedIds.has(id) || easyKillTargetSuppressed(stateful, candidate, input.nowMs)) {
       result.invalidatedIds.push(id);
       reject('easy-kill-search-cooldown');
@@ -8081,6 +8135,7 @@ function remoteProfitCandidateInput(input, options = {}, stateful = {}) {
     }
     result.candidates.push({
       ...candidate,
+      snapshotTick: batchTick,
       ...(classification === 'easy-kill-active' && currentEasyKill ? { easyKillScore: currentEasyKill.score } : {}),
       ...(freshestPosition.source === 'realtime'
         ? { x: freshestPosition.position.x, y: freshestPosition.position.y }
@@ -8130,6 +8185,7 @@ function remoteProfitActionTarget(item) {
       : 1000,
     snapshotDistance: Number.isFinite(Number(item.distance)) ? Math.round(Number(item.distance)) : null,
     snapshotAt: item.snapshotAt || '',
+    snapshotTick: positiveTick(item.sourceTarget?.snapshotTick),
     generation: Number(item.generation || 0)
   };
 }
@@ -8408,11 +8464,19 @@ function profitMissionRemoteState(input = {}, mission = {}, nowMs = Date.now(), 
   };
   if (mission.type !== 'remote-player-navigation') return state;
   const batch = input.remoteProfitBatch;
+  const id = profitMissionTargetId(mission);
+  const visibilityCandidate = (batch?.candidates || []).find(candidate => String(easyKillTargetUserId(candidate)) === id)
+    || mission.choice?.sourceTarget || mission.navigationTarget;
+  if (profitTargetAbsenceBlocksSnapshotCore(stateful.profitTargetVisibility?.[id], visibilityCandidate, {
+    tickEpoch: currentProfitTickEpoch(stateful),
+    snapshotTick: positiveTick(batch?.tick ?? mission.navigationTarget?.snapshotTick ?? visibilityCandidate?.snapshotTick),
+    realtimeTick: positiveTick(input.realtime?.tick),
+    self: input.self, visibleRadiusCm: Math.min(DEFAULT_OPPORTUNITY_VISIBLE_DISTANCE, opportunityVisibleDistance(options))
+  })) return { ...state, invalidated: true, reason: 'realtime-in-view-disappearance' };
   if (!batch || typeof batch !== 'object') return state;
   if (Number(batch.expiresAtMs || 0) > 0 && Number(batch.expiresAtMs) <= nowMs) {
     return { ...state, invalidated: true, reason: 'remote-batch-expired' };
   }
-  const id = profitMissionTargetId(mission);
   const completed = completedProfitTargetRecordById(stateful, id, nowMs);
   const batchTick = positiveTick(batch?.tick ?? remoteProfit?.snapshotTick);
   if (completionBlocksRemoteBatch(completed, batchTick, currentProfitTickEpoch(stateful))) return {
@@ -8513,11 +8577,17 @@ function clearExpiredRealtimeEnemyMissionState(stateful = {}, mission = {}, reas
   const finalTargetId = targetIdentity(finalTarget);
   if (finalTargetId && finalTargetId === missionId
     && (finalTarget?.cachedNavigationOnly === true
+      || finalTarget?.remoteNavigationOnly === true
       || arbitration?.lastAction?.reason === 'missing-realtime-enemy-hold')) {
     arbitration.lastAction = null;
     arbitration.lastFocus = null;
     arbitration.lastSelectedAt = 0;
     arbitration.profitDropout = null;
+  }
+  const lastActionTarget = stateful.lastDecisionAction?.target;
+  if (targetIdentity(lastActionTarget) === missionId
+    && (lastActionTarget?.cachedNavigationOnly === true || lastActionTarget?.remoteNavigationOnly === true)) {
+    stateful.lastDecisionAction = null;
   }
   return clearProfitMission(stateful, reason);
 }
@@ -8782,7 +8852,11 @@ function reconcileProfitMissionState(input = {}, stateful = {}, options = {}, re
   }
   const remoteState = profitMissionRemoteState(input, mission, nowMs, remoteProfit, stateful, options);
   if (remoteState.invalidated) {
-    clearProfitMission(stateful, remoteState.reason || 'remote-target-invalidated', nowMs);
+    if (remoteState.reason === 'realtime-in-view-disappearance') {
+      clearExpiredRealtimeEnemyMissionState(stateful, mission, remoteState.reason);
+    } else {
+      clearProfitMission(stateful, remoteState.reason || 'remote-target-invalidated', nowMs);
+    }
     return null;
   }
   if (remoteState.navigationPaused) {
@@ -13204,6 +13278,7 @@ function buildBrowserlessRealtimeControlDecision(state, stateful = {}, options =
     }
   }
   stageTimings.input = performance.now() - stageStarted;
+  observeProfitTargetVisibility(input, stateful, options);
   reconcileProfitMissionState(input, stateful, options);
   stageStarted = performance.now();
   const coinPickups = recentRealtimeSnapshotCoinPickups(stateful, input.nowMs);
@@ -15584,6 +15659,7 @@ function buildLoginPointReloginShortcutLeaveDecision(input, shortcut) {
 
 function buildBrowserlessDecision(state, stateful = {}, options = {}) {
   const input = buildBrowserlessStrategyInput(state, options, stateful);
+  observeProfitTargetVisibility(input, stateful, options);
   observePostAttackCoinBaseline(input, stateful, {
     ...options,
     forcePostAttackCoinDecoration: true
@@ -16646,6 +16722,7 @@ function buildBrowserlessDecision(state, stateful = {}, options = {}) {
       opportunityChoice: outputOpportunityChoice,
       switchLock: outputSwitchLock,
       profitMission: cloneJson(stateful.profitMission || null),
+      profitTargetVisibility: cloneJson(stateful.profitTargetVisibility || {}),
       recoveryOwnsCurrentOpportunity: cloneJson(stateful.recoveryOwnsCurrentOpportunity || null),
       completedProfitTargets: cloneJson(stateful.completedProfitTargets || {}),
       completedProfitKillEvidence: cloneJson(stateful.completedProfitKillEvidence || {}),
@@ -16922,6 +16999,7 @@ function createBrowserlessDecisionAdapter(options = {}) {
           decisionState.profitLastRealtimeTick = numberOrNull(plannerState.profitLastRealtimeTick);
           decisionState.completedProfitTargets = cloneJson(incoming);
           decisionState.completedProfitKillEvidence = {};
+          decisionState.profitTargetVisibility = {};
         } else if (incomingEpoch === null || incomingEpoch === currentEpoch) {
           const merged = { ...(decisionState.completedProfitTargets || {}) };
           for (const [id, record] of Object.entries(incoming)) {
@@ -16936,6 +17014,11 @@ function createBrowserlessDecisionAdapter(options = {}) {
           }
         }
         ensureCompletedProfitTargets(decisionState, Date.now(), options);
+      }
+      if (Object.prototype.hasOwnProperty.call(plannerState, 'profitTargetVisibility')) {
+        decisionState.profitTargetVisibility = mergeProfitTargetVisibilityCore(
+          decisionState.profitTargetVisibility, plannerState.profitTargetVisibility
+        );
       }
       if (Object.prototype.hasOwnProperty.call(plannerState, 'completedProfitKillEvidence')) {
         const incomingEvidence = plannerState.completedProfitKillEvidence && typeof plannerState.completedProfitKillEvidence === 'object'
@@ -17047,7 +17130,9 @@ function createBrowserlessDecisionAdapter(options = {}) {
           }
           continue;
         }
-        if (key === 'finalActionPreemption' && value && typeof value === 'object') {
+        if (key === 'profitTargetVisibility') {
+          decisionState.profitTargetVisibility = mergeProfitTargetVisibilityCore(decisionState.profitTargetVisibility, value);
+        } else if (key === 'finalActionPreemption' && value && typeof value === 'object') {
           const incomingGeneration = Math.max(0, Number(value.generation || 0) || 0);
           const consumedGeneration = Math.max(
             0,
@@ -17104,6 +17189,7 @@ function createBrowserlessDecisionAdapter(options = {}) {
         finalActionPreemption: decisionState.finalActionPreemption || null,
         lastDecisionAction: decisionState.lastDecisionAction || null,
         profitMission: decisionState.profitMission || null,
+        profitTargetVisibility: decisionState.profitTargetVisibility || {},
         completedProfitTargets: decisionState.completedProfitTargets || {},
         completedProfitKillEvidence: decisionState.completedProfitKillEvidence || {},
         persistentCoinObservations: decisionState.persistentCoinObservations || {},

@@ -10,6 +10,11 @@ const { panelTargetRolesCore } = require('./panel-presentation');
 const { targetAuthoritySourceTextCore } = require('./web-panel');
 const { combatTargetAdmissionCore } = require('../../strategy/combat-target-selection');
 const {
+  observeProfitTargetVisibilityCore,
+  profitTargetAbsenceBlocksSnapshotCore,
+  mergeProfitTargetVisibilityCore
+} = require('../../strategy/profit-target-visibility');
+const {
   buildBrowserlessStrategyInput,
   buildPostKillSettlementWaitDecision,
   createBrowserlessDecisionAdapter,
@@ -3638,6 +3643,158 @@ function assertPersistentHighValueCoinAdmission() {
   );
 }
 
+function assertProfitTargetVisibilityBoundaries() {
+  const observation = { tickEpoch: 0, tick: 100, atMs: 1000, present: true,
+    target: { x: 40000, y: 0 }, self: { x: 0, y: 0 }, visibleRadiusCm: 50000 };
+  const seen = observeProfitTargetVisibilityCore(null, observation);
+  let missing = observeProfitTargetVisibilityCore(seen, { ...observation, tick: 102, atMs: 1100, present: false });
+  assert.strictEqual(missing.absentTick, null);
+  const duplicate = observeProfitTargetVisibilityCore(missing, { ...observation, tick: 102, atMs: 1450, present: false });
+  assert.strictEqual(duplicate.missingFrames, 1);
+  missing = observeProfitTargetVisibilityCore(missing, { ...observation, tick: 104, atMs: 1200, present: false });
+  const before = observeProfitTargetVisibilityCore(missing, { ...observation, tick: 107, atMs: 1399, present: false });
+  assert.strictEqual(before.absentTick, null);
+  const confirmed = observeProfitTargetVisibilityCore(missing, { ...observation, tick: 108, atMs: 1400, present: false });
+  assert.strictEqual(confirmed.absentTick, 108);
+  assert.strictEqual(observeProfitTargetVisibilityCore(missing, { ...observation, tick: 108, atMs: 2701, present: false }).absentTick, null);
+  assert.strictEqual(observeProfitTargetVisibilityCore(missing, { ...observation, tick: 108, atMs: 2700, present: false }).absentTick, 108);
+  const atEdge = { ...seen, x: 49600 };
+  assert.strictEqual(observeProfitTargetVisibilityCore(atEdge, { ...observation, tick: 108, atMs: 1400, present: false }).missingFrames, 0);
+  const malformedPresence = observeProfitTargetVisibilityCore(confirmed, { ...observation, tick: 109, atMs: 1450, target: { x: null, y: 0 } });
+  assert.strictEqual(malformedPresence.absentTick, 108);
+  const zeroPosition = observeProfitTargetVisibilityCore(confirmed, { ...observation, tick: 109, atMs: 1450, target: { x: 0, y: 0 } });
+  assert.strictEqual(zeroPosition.absentTick, null);
+  assert.strictEqual(zeroPosition.x, 0);
+  const remoteInput = { tickEpoch: 0, snapshotTick: 108, realtimeTick: 110, self: observation.self, visibleRadiusCm: 50000 };
+  assert(profitTargetAbsenceBlocksSnapshotCore(confirmed, { x: 70000, y: 0 }, remoteInput));
+  assert(profitTargetAbsenceBlocksSnapshotCore(confirmed, { x: 70000, y: 0 }, { ...remoteInput, snapshotTick: null }));
+  assert(!profitTargetAbsenceBlocksSnapshotCore(confirmed, { x: 70000, y: 0 }, { ...remoteInput, snapshotTick: 109 }));
+  assert(profitTargetAbsenceBlocksSnapshotCore(confirmed, { x: 40000, y: 0 }, { ...remoteInput, snapshotTick: 109 }));
+  assert(!profitTargetAbsenceBlocksSnapshotCore(confirmed, { x: 49950, y: 0 }, { ...remoteInput, snapshotTick: 109 }),
+    'newer coordinates near the circle edge may already have left view');
+  assert(!profitTargetAbsenceBlocksSnapshotCore(confirmed, { x: 40000, y: 0 }, { ...remoteInput, snapshotTick: 111 }),
+    'a native frame behind the newer snapshot cannot contradict its position');
+  assert(!profitTargetAbsenceBlocksSnapshotCore(confirmed, { x: 40000, y: 0 }, { ...remoteInput, tickEpoch: 1 }));
+  assert.strictEqual(mergeProfitTargetVisibilityCore({ '99': confirmed }, { '99': seen })['99'].absentTick, 108);
+  assert.strictEqual(mergeProfitTargetVisibilityCore({ '99': confirmed }, { '99': zeroPosition })['99'].absentTick, null);
+  const nextEpoch = observeProfitTargetVisibilityCore(confirmed, { ...observation, tickEpoch: 1, tick: 1, atMs: 1500 });
+  assert.strictEqual(nextEpoch.tickEpoch, 1);
+  assert.strictEqual(nextEpoch.absentTick, null);
+  return { cases: 19 };
+}
+
+function assertInViewDisappearanceRejectsStaleSnapshots() {
+  const adapter = defaultAdapter();
+  const candidate = remoteCandidate({ x: 42000, distance: 42000, staminaCost: 100000, baseScore: 1000000, adjustedScore: 1000000 });
+  const staleBatch = batch(candidate, { tick: 100, expiresAtMs: 91000 });
+  const nativeTarget = ordinaryProfitTarget(99, 40000, 50);
+  const step = (nowMs, tick, entities = [], remoteBatch = staleBatch, extra = {}) => {
+    const current = state(fullStaminaSelf(), entities);
+    current.realtime.tick = tick;
+    current.realtime.receivedAtMs = nowMs;
+    return decide(adapter, current, nowMs, remoteBatch, extra);
+  };
+  step(1000, 100, [nativeTarget]);
+  step(1100, 102);
+  step(1200, 104);
+  const disappeared = step(1400, 108);
+  assert.strictEqual(disappeared.profit.remoteProfit.candidateCount, 0,
+    'a player disappearing inside realtime view must not return from the older snapshot');
+  assert(disappeared.profit.remoteProfit.invalidatedIds.includes('99'));
+  assert.notStrictEqual(String(disappeared.action?.target?.userId || ''), '99');
+  assert.strictEqual(disappeared.profit.mission, null);
+
+  const lateOldSnapshot = step(2000, 120, [], batch(candidate, {
+    generation: 4, tick: 100, observedAtMs: 2000, expiresAtMs: 92000
+  }));
+  assert.strictEqual(lateOldSnapshot.profit.remoteProfit.candidateCount, 0);
+  assert.strictEqual(lateOldSnapshot.profit.remoteProfit.filtered['realtime-in-view-disappearance'], 1);
+
+  const newerOutside = step(2500, 130, [], batch({ ...candidate, x: 70000, distance: 70000 }, {
+    generation: 5, tick: 125, observedAtMs: 2500, expiresAtMs: 92500
+  }));
+  assert.strictEqual(newerOutside.profit.remoteProfit.candidateCount, 1);
+  assert.strictEqual(newerOutside.action?.kind, 'seek-remote-player');
+
+  const newerInside = step(3000, 140, [], batch(candidate, {
+    generation: 6, tick: 135, observedAtMs: 3000, expiresAtMs: 93000
+  }));
+  assert.strictEqual(newerInside.profit.remoteProfit.candidateCount, 0);
+  const reappeared = step(3050, 141, [nativeTarget]);
+  assert(!reappeared.profit.remoteProfit.invalidatedIds.includes('99'));
+  assert.strictEqual(adapter.getState().profitTargetVisibility?.['99']?.absentTick, null);
+
+  const edgeAdapter = defaultAdapter();
+  const edgeStep = (nowMs, tick, entities) => {
+    const current = state(fullStaminaSelf(), entities);
+    current.realtime.tick = tick;
+    current.realtime.receivedAtMs = nowMs;
+    return decide(edgeAdapter, current, nowMs, staleBatch);
+  };
+  edgeStep(1000, 100, [ordinaryProfitTarget(99, 49980, 50)]);
+  edgeStep(1100, 102, []);
+  edgeStep(1200, 104, []);
+  const leftView = edgeStep(1400, 108, []);
+  assert.strictEqual(leftView.profit.remoteProfit.candidateCount, 1,
+    'a player able to leave the view must keep ordinary snapshot eligibility');
+
+  const realtimeAdapter = defaultAdapter();
+  const realtimeInitial = state(fullStaminaSelf());
+  realtimeInitial.realtime.tick = 98;
+  decide(realtimeAdapter, realtimeInitial, 1000, staleBatch);
+  assert.strictEqual(realtimeAdapter.getState().profitMission?.targetId, '99');
+  const realtimeStep = (nowMs, tick, entities = [], frameAgeMs = 0) => {
+    const current = state(fullStaminaSelf(), entities);
+    current.realtime.tick = tick;
+    current.realtime.receivedAtMs = nowMs;
+    current.realtime.frameAgeMs = frameAgeMs;
+    return realtimeAdapter.evaluateRealtime(current, { nowMs });
+  };
+  realtimeStep(1000, 100, [nativeTarget]);
+  realtimeStep(1100, 102);
+  realtimeStep(1200, 104);
+  realtimeStep(1400, 108);
+  assert.strictEqual(realtimeAdapter.getState().profitMission, null,
+    'realtime control must clear the stale mission without carrying the remote batch');
+  assert.notStrictEqual(String(realtimeAdapter.getState().opportunityChoice?.id || ''), '99');
+  assert.notStrictEqual(String(realtimeAdapter.getState().lastDecisionAction?.target?.userId || ''), '99');
+  const persistence = realtimeAdapter.getRealtimePersistenceState();
+  assert.strictEqual(persistence.profitTargetVisibility?.['99']?.absentTick, 108);
+  const plannerAdapter = defaultAdapter();
+  plannerAdapter.patchState(persistence);
+  const current = state(fullStaminaSelf());
+  current.realtime.tick = 120;
+  const bridged = decide(plannerAdapter, current, 2000, staleBatch);
+  assert.strictEqual(bridged.profit.remoteProfit.candidateCount, 0);
+  const olderRecord = { ...persistence.profitTargetVisibility['99'], observationTick: 100, absentTick: null, absentAtMs: null };
+  realtimeAdapter.syncPlannerDecision({ stateful: { profitTargetVisibility: { '99': olderRecord } } });
+  assert.strictEqual(realtimeAdapter.getState().profitTargetVisibility['99'].absentTick, 108);
+  realtimeAdapter.patchState({ profitTargetVisibility: { '99': olderRecord } });
+  assert.strictEqual(realtimeAdapter.getState().profitTargetVisibility['99'].absentTick, 108);
+  realtimeStep(2000, 120, [nativeTarget]);
+  realtimeAdapter.syncPlannerDecision({ stateful: { profitTargetVisibility: persistence.profitTargetVisibility } });
+  assert.strictEqual(realtimeAdapter.getState().profitTargetVisibility['99'].absentTick, null);
+  realtimeStep(2050, 1);
+  assert.strictEqual(realtimeAdapter.getState().profitTargetVisibility['99'], undefined);
+
+  const staleAdapter = defaultAdapter({ profitTargetVisibility: { '99': olderRecord } });
+  const staleState = state(fullStaminaSelf());
+  staleState.realtime.tick = 120;
+  staleState.realtime.frameAgeMs = 501;
+  decide(staleAdapter, staleState, 2000, staleBatch);
+  assert.strictEqual(staleAdapter.getState().profitTargetVisibility['99'].absentTick, null);
+  const newerMissionAdapter = defaultAdapter({ profitTargetVisibility: persistence.profitTargetVisibility });
+  const newerMissionState = state(fullStaminaSelf());
+  newerMissionState.realtime.tick = 130;
+  const newerMission = decide(newerMissionAdapter, newerMissionState, 2500, batch({ ...candidate, x: 70000, distance: 70000 }, {
+    generation: 5, tick: 125, observedAtMs: 2500, expiresAtMs: 92500
+  }));
+  assert.strictEqual(newerMission.profit.mission?.navigationTarget?.snapshotTick, 125);
+  newerMissionAdapter.evaluateRealtime(newerMissionState, { nowMs: 2550 });
+  assert.strictEqual(newerMissionAdapter.getState().profitMission?.targetId, '99');
+  return { cases: 17 };
+}
+
 function runRemoteProfitDecisionSelfTest() {
   const realtimeScoreOptions = {
     isAfkProfitTarget: () => true,
@@ -3662,6 +3819,8 @@ function runRemoteProfitDecisionSelfTest() {
   assertInvulnerableProfitEscortArbitration();
   assertOrdinaryProfitEscortContinuity();
   assertMissingEscortPositionExpires();
+  const inViewDisappearance = assertInViewDisappearanceRejectsStaleSnapshots();
+  const visibilityBoundaries = assertProfitTargetVisibilityBoundaries();
   assertAfkProfitIgnoresOffLaneActiveBystander();
   const adapter = createBrowserlessDecisionAdapter({
     userId: 7,
@@ -4578,7 +4737,7 @@ function runRemoteProfitDecisionSelfTest() {
   assert.strictEqual(lowDropDecision.profit?.postKillCoinSuppression?.removedCount, 1);
   assert.strictEqual(lowDropDecision.stateful.profitMission?.targetId, '99');
 
-  return { ok: true, cases: 128 + coinCenterBoundary.cases };
+  return { ok: true, cases: 128 + coinCenterBoundary.cases + inViewDisappearance.cases + visibilityBoundaries.cases };
 }
 
 if (require.main === module) {
