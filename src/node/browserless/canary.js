@@ -38,6 +38,7 @@ const {
 } = require('./transport-health');
 const { createBrowserlessActionAdapter } = require('./action-adapter');
 const { buildCombatAudit } = require('./combat-audit');
+const { createDropRaceEventDeduplicator } = require('./drop-race-evidence');
 const { buildLeavePendingCover } = require('./leave-pending-control');
 const {
   buildExitRecoveryOutcome,
@@ -2206,13 +2207,17 @@ async function runReadOnlyCanary(config, options = {}) {
       log('main-thread-wall-time-spike', entry);
     }
   };
+  const admitDropRaceLogEvent = createDropRaceEventDeduplicator(logStore);
   const logDecision = detail => {
     if (!logStore) return;
     const enriched = addRunMeta(detail);
-    logStore.append('decisions', 'decision', enriched);
-    const events = Array.isArray(enriched?.dropRaceEvents)
+    const events = (Array.isArray(enriched?.dropRaceEvents)
       ? enriched.dropRaceEvents
-      : (enriched?.dropRace ? [enriched.dropRace] : []);
+      : (enriched?.dropRace ? [enriched.dropRace] : []))
+      .filter(event => event && admitDropRaceLogEvent(event, now()));
+    enriched.dropRaceEvents = events;
+    enriched.dropRace = events[0] || null;
+    logStore.append('decisions', 'decision', enriched);
     for (const event of events) {
       if (event && typeof event === 'object') logStore.append('runner', 'drop-race', addRunMeta(event));
     }
@@ -3628,7 +3633,7 @@ async function runReadOnlyCanary(config, options = {}) {
           const postStarted = performance.now();
           realtimeControlWorker.evaluate(
             request.state,
-            { nowMs: request.atMs, controlMode, combatEnabled: config.combatEnabled },
+            { nowMs: request.atMs, controlMode, combatEnabled: config.combatEnabled, runId },
             context,
             statePatch,
             includePersistence
@@ -3665,6 +3670,7 @@ async function runReadOnlyCanary(config, options = {}) {
           nowMs: atMs,
           controlMode,
           combatEnabled: config.combatEnabled,
+          runId,
           onRealtimeStageTimings: (stages, scale) => {
             realtimeStages = stages;
             lastRealtimeControlScale = scale || null;
@@ -3673,7 +3679,8 @@ async function runReadOnlyCanary(config, options = {}) {
       : decisionAdapter.evaluateCombat?.(currentState, {
           nowMs: atMs,
           controlMode,
-          combatEnabled: config.combatEnabled
+          combatEnabled: config.combatEnabled,
+          runId
         });
     if (outerStages && realtimeStages) {
       for (const [name, durationMs] of Object.entries(realtimeStages)) {
@@ -3780,6 +3787,7 @@ async function runReadOnlyCanary(config, options = {}) {
     const workerOptions = {
       ...runtimeDefaults,
       nowMs: atMs,
+      runId,
       controlMode,
       combatEnabled: config.combatEnabled,
       targetWhitelistNames: legacyStaticWhitelistNames,

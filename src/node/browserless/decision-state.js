@@ -134,6 +134,7 @@ function createInitialDecisionState(options = {}) {
     postKillSettlements: cloneJson(options.postKillSettlements || {}),
     postKillEvidenceSeen: asRecord(options.postKillEvidenceSeen),
     postKillSettlement: cloneJson(options.postKillSettlement || null),
+    dropRaceEvidence: asRecord(options.dropRaceEvidence),
     dropRaceObservations: asRecord(options.dropRaceObservations),
     dropRacePendingEvents: asArray(options.dropRacePendingEvents),
     combatTarget: cloneJson(options.combatTarget || null),

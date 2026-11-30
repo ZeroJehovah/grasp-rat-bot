@@ -6429,6 +6429,11 @@ async function runSelfTest() {
       want: true
     },
     {
+      name: 'browserless drop-race evidence and lifecycle regressions pass',
+      got: () => require('./browserless/drop-race-evidence-self-test').runDropRaceEvidenceSelfTest().ok,
+      want: true
+    },
+    {
       name: 'browserless drop-race observability self-test passes',
       got: (() => {
         const result = runDropRaceObservabilitySelfTest();

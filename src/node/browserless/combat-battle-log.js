@@ -19,6 +19,7 @@ const zlib = require('zlib');
 const { redactStructuredSecrets } = require('./session-client');
 const { utc8DayKey } = require('./utc8-day');
 const { sanitizeDropRaceLifecycle } = require('./drop-race-observability');
+const { createDropRaceEventDeduplicator } = require('./drop-race-evidence');
 const {
   buildCombatAudit,
   createCombatAuditLedger,
@@ -1659,10 +1660,12 @@ function createCombatBattleLog(options = {}) {
     return { recorded: true, file: active.rawFile, engagementId: active.engagementId, tail: true };
   }
 
+  const admitDropRaceEvent = createDropRaceEventDeduplicator(`battle:${logDir}`);
   function recordDropRace(detail, recordOptions = {}) {
     const normalized = sanitizeDropRaceLifecycle(detail);
     if (!normalized) return { recorded: false, reason: 'invalid-or-non-realtime-drop-race' };
     const atMs = Number(recordOptions.atMs || normalized.tSettleMs || normalized.tDropMs || normalized.tKillMs || now());
+    if (!admitDropRaceEvent(normalized, atMs)) return { recorded: false, reason: 'duplicate-drop-race-event' };
     if (active) {
       io.appendFrame(active.rawFile, atMs, 'drop-race', normalized);
       active.lastFrameAtMs = Math.max(active.lastFrameAtMs, atMs);

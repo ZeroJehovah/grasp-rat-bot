@@ -8431,6 +8431,7 @@ async function runBrowserlessRunnerSelfTest() {
     const remoteProfitWorker = await runRemoteProfitWorkerSelfTest();
     const remoteProfitAction = runRemoteProfitActionSelfTest();
     const remoteProfitDecision = runRemoteProfitDecisionSelfTest();
+    const dropRaceEvidence = require('./drop-race-evidence-self-test').runDropRaceEvidenceSelfTest();
     const invulnerableProfitCommitment = runInvulnerableProfitCommitmentSelfTest();
     const afkDynamicFire = runAfkDynamicFireSelfTest();
     const afkCompetitionApproach = runAfkCompetitionApproachSelfTest();
@@ -11567,6 +11568,7 @@ async function runBrowserlessRunnerSelfTest() {
         && recoveryContact.ok
         && auditRegression.ok
         && snapshotAudit.ok
+        && dropRaceEvidence.ok
         && complexCombatMainThreadBudget.battleLogOk
         // Host scheduling/GC timing is diagnostic; functional runner blocks
         // remain release-gating without turning an external pause into a
@@ -11579,6 +11581,7 @@ async function runBrowserlessRunnerSelfTest() {
       remoteProfitWorker,
       remoteProfitAction,
       remoteProfitDecision,
+      dropRaceEvidence,
       invulnerableProfitCommitment,
       afkDynamicFire,
       afkCompetitionApproach,

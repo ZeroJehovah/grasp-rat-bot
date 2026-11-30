@@ -151,6 +151,18 @@ function classify(detail = {}) {
     ? detail.disappearance.competitorDropDeltas.find(item => Number(item?.delta) > 0)
     : null;
   if (competitor) {
+    const targetAmount = finite(detail?.targetDrop);
+    const coinAmount = finite(detail?.matchedCoin?.amount);
+    const expectedAmount = detail?.targetDropKnown === true
+      ? targetAmount
+      : (coinAmount ?? targetAmount);
+    const matchesObservedReward = competitor.delta > 0
+      && expectedAmount !== null
+      && expectedAmount > 0
+      && competitor.delta * 2 === expectedAmount;
+    if (!matchesObservedReward) {
+      return { classification: 'unresolved', reason: 'unmatched-competitor-drop-increase', authority: '' };
+    }
     const authority = competitor.authority || '';
     return {
       classification: 'strong-inference',
@@ -215,6 +227,14 @@ function sanitizeDropRaceLifecycle(detail = {}) {
     coinAmount: finite(source.coinAmount),
     matchedCoin: matchedCoinSummary(source.matchedCoin),
     targetDrop: finite(source.targetDrop),
+    targetDropKnown: source.targetDropKnown === true
+      || (source.targetDropKnown !== false && finite(source.targetDrop) !== null),
+    evidenceEpoch: identifier(source.evidenceEpoch),
+    baseline: source.baseline ? {
+      drop: finite(source.baseline.drop), authority: evidenceAuthority(source.baseline.authority),
+      observedAtMs: finite(source.baseline.observedAtMs), tick: finite(source.baseline.tick),
+      source: identifier(source.baseline.source)
+    } : null,
     targetDropAuthority: identifier(source.targetDropAuthority),
     realtimeAuthority: 'realtime',
     dropPoint,
@@ -338,7 +358,7 @@ module.exports = {
       throw new Error('drop-race self Drop inference self-test failed');
     }
     const competitorIncrease = sanitizeDropRaceLifecycle({
-      ...base,
+      ...base, targetDrop: 4,
       event: 'expired',
       disappearance: { selfDropDelta: 0, competitorDropDeltas: [{ id: 'other', delta: 2 }] }
     });
@@ -431,7 +451,7 @@ module.exports = {
       throw new Error('drop-race snapshot self Drop attribution self-test failed');
     }
     const snapshotCompetitorIncrease = sanitizeDropRaceLifecycle({
-      ...base,
+      ...base, targetDrop: 8,
       event: 'expired',
       disappearance: {
         selfDropDelta: 0,
@@ -503,7 +523,7 @@ module.exports = {
     // own-damage marker so it is never read as a kill of ours, while the verdict
     // stays exactly what the observed Drop deltas support.
     const ownDamage = sanitizeDropRaceLifecycle({
-      ...base,
+      ...base, targetDrop: 460,
       event: 'settled',
       reason: 'own-damage-progress-without-kill-evidence',
       ownDamageAttribution: true,

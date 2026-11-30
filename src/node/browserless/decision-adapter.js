@@ -6,6 +6,8 @@ const { observeIncomingThreatLifecycle, recordIncomingThreatAssessment,
 const { coinMotionCoreOptions } = require('./coin-motion-options');
 const { coinDirectionToCore } = require('../../strategy/coin-motion');
 const { SEARCH_COOLDOWN_MS } = require('./easy-kill-player-tracker');
+const { observeDropRaceEvidence, mergeDropRaceEvidence, dropRaceKnownTarget,
+  dropRaceBaselineBeforeKill, mergeDropRaceObservations } = require('./drop-race-evidence');
 
 const { performance } = require('perf_hooks');
 const { buildUncommittedDefenseExitAction } = require('./uncommitted-defense');
@@ -10428,7 +10430,9 @@ function dropRaceAuthorityLabel(value) {
 function dropRaceActorDropRecord(value) {
   if (!value || typeof value !== 'object') return { drop: null, authority: '' };
   const drop = nullableNumberOrNull(value.drop);
-  return { drop, authority: drop === null ? '' : dropRaceAuthorityLabel(value.dropAuthority) };
+  return { drop: value.dropKnown === false ? null : drop,
+    authority: drop === null || value.dropKnown === false ? ''
+      : dropRaceAuthorityLabel(value.dropAuthority || (value.authority === 'realtime' ? 'realtime' : '')) };
 }
 
 // Baselines recorded before UC-018 stored a bare number per actor.  Accept both
@@ -10580,6 +10584,15 @@ function ownDamageSettlementCandidates(input, stateful = {}, combat = null, opti
 }
 
 function observeDropRaceLifecycles(input, stateful, previousSettlements, nextSettlements, options = {}) {
+  const runId = String(options.runId || input.runId || input.command?.runId
+    || stateful.combatMetrics?.controlGeneration || 'process');
+  const evidenceEpoch = [utc8DayKey(input.nowMs), dropRaceActorId(input.self), runId,
+    currentProfitTickEpoch(stateful)].join('|');
+  const priorityIds = [stateful.lastDecisionAction?.target?.userId, stateful.combatTarget?.id,
+    stateful.profitMission?.subjectId, ...Object.values(nextSettlements || {}).map(s => s?.targetId),
+    ...(stateful.attackHistory || []).slice(-8).map(s => s.id)].filter(id => id != null);
+  const evidence = observeDropRaceEvidence(stateful.dropRaceEvidence, input, evidenceEpoch, priorityIds);
+  stateful.dropRaceEvidence = evidence;
   const memory = stateful.dropRaceObservations && typeof stateful.dropRaceObservations === 'object'
     ? stateful.dropRaceObservations
     : {};
@@ -10591,28 +10604,22 @@ function observeDropRaceLifecycles(input, stateful, previousSettlements, nextSet
     if (!settlement || typeof settlement !== 'object') continue;
     const previous = previousSettlements?.[key] || null;
     const target = dropRaceTargetMemory(input, stateful, settlement);
-    const dropPoint = Number.isFinite(Number(settlement.x)) && Number.isFinite(Number(settlement.y))
+    const dropPoint = coordinateOrNull(settlement.x) !== null && coordinateOrNull(settlement.y) !== null
       ? { x: Number(settlement.x), y: Number(settlement.y) }
       : (target && Number.isFinite(Number(target.x)) && Number.isFinite(Number(target.y))
           ? { x: Number(target.x), y: Number(target.y) }
           : null);
     if (!dropPoint) continue;
     const competitors = dropRaceRealtimeCompetitors(input, settlement, dropPoint);
-    const observation = memory[key] && typeof memory[key] === 'object' ? memory[key] : {
+    const observation = memory[key]?.evidenceEpoch === evidenceEpoch ? memory[key] : {
+      evidenceEpoch,
       key,
       targetId: String(settlement.targetId || ''),
       tKillMs: dropRaceKillAt(stateful, settlement),
       tDropMs: null,
       tLastVisibleMs: null,
       tSettleMs: null,
-      baseline: {
-        selfDrop: dropRaceActorDropRecord(input?.self).drop,
-        selfDropAuthority: dropRaceActorDropRecord(input?.self).authority,
-        competitorDrops: Object.fromEntries(competitors.map(item => [
-          dropRaceActorId(item),
-          dropRaceActorDropRecord(item)
-        ]))
-      }
+      baseline: dropRaceBaselineBeforeKill(evidence, input.self, competitors, settlement, nowMs)
     };
     observation.dropPoint = dropPoint;
     observation.dropPointSource = settlement.matchedCoinAuthority === 'realtime'
@@ -10629,14 +10636,23 @@ function observeDropRaceLifecycles(input, stateful, previousSettlements, nextSet
       && settlement.phase === 'drop-visible'
       && settlement.matchedCoinAuthority === 'realtime'
       && previous?.phase !== 'drop-visible';
-    const terminal = previous?.active !== false && settlement.active === false;
+    const terminal = previous?.active !== false && settlement.active === false
+      && !evidence.terminals[key] && !observation.tSettleMs;
     const event = created
       ? 'kill'
       : (realtimeDropAppeared
           ? 'drop-visible'
           : (terminal ? (settlement.phase === 'expired' ? 'expired' : 'settled') : ''));
-    if (terminal) observation.tSettleMs = Number(settlement.updatedAt || nowMs);
+    if (terminal) {
+      observation.tSettleMs = Number(settlement.updatedAt || nowMs);
+      evidence.terminals[key] = nowMs;
+    }
     if (event) {
+      const knownTarget = dropRaceKnownTarget(evidence, settlement.targetId, nowMs);
+      const settlementDrop = nullableNumberOrNull(settlement.targetDrop);
+      const knownDrop = settlement.targetDropKnown === false
+        ? knownTarget?.drop ?? null
+        : (settlementDrop ?? knownTarget?.drop ?? null);
       const deltas = terminal
         ? dropRaceDropDeltas(observation.baseline, input?.self, competitors)
         : { selfDropDelta: null, selfDropAuthority: '', competitorDropDeltas: [] };
@@ -10649,7 +10665,7 @@ function observeDropRaceLifecycles(input, stateful, previousSettlements, nextSet
         event,
         targetId: String(settlement.targetId || ''),
         coinKey: settlement.matchedCoinAuthority === 'realtime' ? settlement.matchedCoinKey || null : null,
-        coinAmount: settlement.matchedCoinAuthority === 'realtime' ? numberOrNull(settlement.matchedCoinAmount) : null,
+        coinAmount: settlement.matchedCoinAuthority === 'realtime' ? nullableNumberOrNull(settlement.matchedCoinAmount) : null,
         // Diagnostic-only record of the coin the settlement actually matched, with its
         // authority stated explicitly.  The realtime-gated fields above keep their
         // meaning; this only lets a reader tell "no realtime coin transport exists"
@@ -10657,14 +10673,18 @@ function observeDropRaceLifecycles(input, stateful, previousSettlements, nextSet
         matchedCoin: {
           authority: settlement.matchedCoinAuthority || '',
           key: settlement.matchedCoinKey || null,
-          amount: numberOrNull(settlement.matchedCoinAmount),
-          observedAtMs: numberOrNull(settlement.matchedCoinObservedAtMs),
+          amount: nullableNumberOrNull(settlement.matchedCoinAmount),
+          observedAtMs: Number(settlement.matchedCoinObservedAtMs) > 0
+            ? Number(settlement.matchedCoinObservedAtMs) : null,
           ageMs: Number(settlement.matchedCoinObservedAtMs || 0) > 0
             ? Math.max(0, nowMs - Number(settlement.matchedCoinObservedAtMs))
             : null
         },
-        targetDrop: numberOrNull(settlement.targetDrop),
-        targetDropAuthority: target?.dropAuthority || '',
+        targetDrop: knownDrop,
+        targetDropKnown: knownDrop !== null,
+        targetDropAuthority: knownTarget?.authority || target?.dropAuthority || '',
+        evidenceEpoch,
+        baseline: observation.baseline.selfObservation || null,
         realtimeAuthority: 'realtime',
         dropPoint,
         dropPointSource: observation.dropPointSource,
@@ -10683,8 +10703,8 @@ function observeDropRaceLifecycles(input, stateful, previousSettlements, nextSet
         // from kill evidence, so a reader never mistakes it for a confirmed kill of
         // ours.  Diagnostic passthrough only.
         ownDamageAttribution: settlement.ownDamageAttribution === true,
-        ownDamageFromStart: numberOrNull(settlement.ownDamageFromStart),
-        ownDamageLastObservedHp: numberOrNull(settlement.ownDamageLastObservedHp),
+        ownDamageFromStart: nullableNumberOrNull(settlement.ownDamageFromStart),
+        ownDamageLastObservedHp: nullableNumberOrNull(settlement.ownDamageLastObservedHp),
         engagementId: stateful?.combatMetrics?.engagementId || '',
         controlGeneration: stateful?.combatMetrics?.controlGeneration || input?.command?.controlGeneration || '',
         generation: key,
@@ -17130,7 +17150,11 @@ function createBrowserlessDecisionAdapter(options = {}) {
           }
           continue;
         }
-        if (key === 'profitTargetVisibility') {
+        if (key === 'dropRaceEvidence') {
+          decisionState.dropRaceEvidence = mergeDropRaceEvidence(decisionState.dropRaceEvidence, value);
+        } else if (key === 'dropRaceObservations') {
+          decisionState.dropRaceObservations = mergeDropRaceObservations(decisionState.dropRaceObservations, value);
+        } else if (key === 'profitTargetVisibility') {
           decisionState.profitTargetVisibility = mergeProfitTargetVisibilityCore(decisionState.profitTargetVisibility, value);
         } else if (key === 'finalActionPreemption' && value && typeof value === 'object') {
           const incomingGeneration = Math.max(0, Number(value.generation || 0) || 0);
@@ -17204,6 +17228,7 @@ function createBrowserlessDecisionAdapter(options = {}) {
         postKillSettlements: decisionState.postKillSettlements || {},
         postKillEvidenceSeen: decisionState.postKillEvidenceSeen || {},
         postKillSettlement: decisionState.postKillSettlement || null,
+        dropRaceEvidence: decisionState.dropRaceEvidence || {},
         dropRaceObservations: decisionState.dropRaceObservations || {},
         dropRacePendingEvents: decisionState.dropRacePendingEvents || [],
         combatTarget: decisionState.combatTarget || null,
@@ -17308,6 +17333,8 @@ module.exports = {
   currentProfitThresholdEligibility,
   decoratePrimaryTargetDropCoins,
   dropRaceDropDeltas,
+  observeDropRaceLifecycles,
+  consumeDropRaceLifecycles,
   clearIneligibleFinalProfitHold,
   buildLowHpRecoveryThreatExitDecision,
   buildRecoveryContactGuardDecision,
