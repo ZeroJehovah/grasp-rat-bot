@@ -488,16 +488,32 @@ function pendingExitSnapshotResolution(pendingExit, snapshotSafety, options = {}
     && pending.requestAttemptCount >= 12
     && pending.httpStatuses.length >= 12
     && notFoundStatuses === pending.httpStatuses.length;
+  const absentLineage = lineageState.lineage && typeof lineageState.lineage === 'object'
+    ? lineageState.lineage
+    : null;
+  const absentLineageTick = finiteNumber(absentLineage?.lastTick);
+  const repeatedSnapshotAbsence = Boolean(
+    pending.entryUnconfirmed
+      && absentLineage
+      && String(absentLineage.dayKey || '') === evidence.dayKey
+      && absentLineageTick !== null
+      && evidence.tick !== null
+      && absentLineageTick <= evidence.tick
+      && Number(absentLineage.selfAbsentSamples || 0) >= RECOVERY_EPOCH_MIN_SAMPLES
+      && absentLineage.lastSelfPresent === false
+  );
   if (freshnessAuthority && evidence.selfPresent === false
-    && (!pending.entryUnconfirmed || repeatedNotFoundLeave)) {
+    && (!pending.entryUnconfirmed || repeatedNotFoundLeave || repeatedSnapshotAbsence)) {
     return {
       active: false,
       cleared: true,
       reason: 'fresh-snapshot-self-absent',
       pendingExit: null,
-      absenceConfirmation: pending.entryUnconfirmed
-        ? 'fresh-complete-snapshot-plus-repeated-leave-404'
-        : 'fresh-complete-snapshot',
+      absenceConfirmation: !pending.entryUnconfirmed
+        ? 'fresh-complete-snapshot'
+        : (repeatedNotFoundLeave
+            ? 'fresh-complete-snapshot-plus-repeated-leave-404'
+            : 'two-fresh-complete-absent-snapshots'),
       evidence: authority,
       outcome: buildExitRecoveryOutcome(pending, {
         outcome: 'confirmed-absent',
@@ -809,7 +825,7 @@ function runPendingExitRecoverySelfTest() {
     assert('self presence inside a rolled epoch never clears the lock', rolledPresent.epochReestablished === false
       && pendingExitSnapshotResolution(hiddenEntry, recoveryObservation({ tick: 640 }), {
         nowMs,
-        lineageState: secondRollSample,
+        lineageState: rolledPresent,
         requireLineageAuthority: true
       }).active === true);
     const repeatedNotFoundEntry = normalizePendingExit({
@@ -834,6 +850,33 @@ function runPendingExitRecoverySelfTest() {
       blockedSafetySnapshot,
       { nowMs, lineageState: lineage(), requireLineageAuthority: true }
     ).cleared === true);
+    const repeatedSnapshotEntry = normalizePendingExit({
+      ...hiddenEntry,
+      requestAttemptCount: 12,
+      httpStatuses: Array(12).fill(403)
+    }, nowMs);
+    const repeatedAbsentResolution = pendingExitSnapshotResolution(
+      repeatedSnapshotEntry,
+      recoveryObservation({ tick: 900001 }),
+      {
+        nowMs,
+        lineageState: lineage({ lastTick: 900001, selfAbsentSamples: 2, lastSelfPresent: false }),
+        requireLineageAuthority: false
+      }
+    );
+    assert('two advancing complete absent snapshots resolve unconfirmed entry despite leave 403s',
+      repeatedAbsentResolution.cleared === true
+        && repeatedAbsentResolution.absenceConfirmation === 'two-fresh-complete-absent-snapshots');
+    const oneAbsentLineage = pendingExitSnapshotResolution(
+      repeatedSnapshotEntry,
+      recoveryObservation({ tick: 900001 }),
+      {
+        nowMs,
+        lineageState: lineage({ lastTick: 899999, selfAbsentSamples: 1, lastSelfPresent: false }),
+        requireLineageAuthority: false
+      }
+    );
+    assert('one absent snapshot sample does not clear an unconfirmed entry', oneAbsentLineage.active === true);
     const insufficientNotFoundEntry = normalizePendingExit({
       ...hiddenEntry,
       requestAttemptCount: 12,

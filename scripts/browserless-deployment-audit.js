@@ -234,11 +234,16 @@ function addEnvChecks(checks, env, envMode, persistedState = {}) {
     const loginPointX = isNumber(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_X) ? Number(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_X) : stateLoginPoint?.x;
     const loginPointY = isNumber(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_Y) ? Number(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_Y) : stateLoginPoint?.y;
     const loginPointHp = isNumber(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_HP) ? Number(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_HP) : stateLoginPoint?.hp;
+    const loginPointHpKnownOrConservativeUnknown = isNumber(loginPointHp)
+      || loginPointHp === null
+      || loginPointHp === undefined
+      || loginPointHp === '';
     addCheck(checks, 'env-live-dry-run', dryRun === 'false', `GRASP_RAT_BROWSERLESS_DRY_RUN=${dryRun || 'missing'}`);
     addCheck(checks, 'env-live-profile', modeOk, `profile=${profile}, control=${control}`);
     addCheck(checks, 'env-profile-control-consistency', profileControlConsistent, `profile=${profile || 'missing'}, control=${control || 'missing'}, expectedControl=${expectedControl || 'missing'}`);
     addCheck(checks, 'env-live-session', isPositiveNumber(userId) && sessionTokenPresent, `userId=${userId || 'missing'}, sessionTokenPresent=${sessionTokenPresent}, source=${env.GRASP_RAT_BROWSERLESS_SESSION_TOKEN ? 'env' : (stateSession.sessionToken ? 'state' : 'missing')}`);
-    addCheck(checks, 'env-login-point', isNumber(loginPointX) && isNumber(loginPointY) && isNumber(loginPointHp), `x=${loginPointX ?? 'missing'}, y=${loginPointY ?? 'missing'}, hp=${loginPointHp ?? 'missing'}, source=${stateLoginPoint ? 'state' : 'env'}`);
+    addCheck(checks, 'env-login-point', isNumber(loginPointX) && isNumber(loginPointY) && loginPointHpKnownOrConservativeUnknown,
+      `x=${loginPointX ?? 'missing'}, y=${loginPointY ?? 'missing'}, hp=${isNumber(loginPointHp) ? loginPointHp : 'unknown (conservative radius)'}, source=${stateLoginPoint ? 'state' : 'env'}`);
     return;
   }
 
