@@ -122,7 +122,18 @@ async function runWsConnectRecoverySelfTest() {
   const earlyClose = await attempt({ error: new Error('WebSocket was closed before the connection was established') });
   check('legacy early-close error also enters protected leave', earlyClose.leaveCalls === 1);
   const upstreamFailure = await attempt({ error: new Error('websocket unexpected response 502 Bad Gateway') });
-  check('gateway failure does not prove absence at origin', upstreamFailure.leaveCalls === 1);
+  check('rejected HTTP upgrade does not start a leave chain', upstreamFailure.leaveCalls === 0
+    && pendingExitFromCanary(null, upstreamFailure.result, atMs) === null
+    && upstreamFailure.result.safety.event === null);
+  check('rejected HTTP upgrade has a bounded status diagnostic', upstreamFailure.events.some(event =>
+    event.type === 'canary-login-handshake-rejected-no-leave'
+      && event.detail.statusCode === 502
+      && event.detail.frameCount === 0));
+  for (const status of [200, 302, 500, 502, 503, 504]) {
+    const rejected = await attempt({ error: new Error(`websocket unexpected response ${status} Gateway Error`) });
+    check(`HTTP ${status} upgrade rejection remains retryable without pending exit`,
+      rejected.leaveCalls === 0 && pendingExitFromCanary(null, rejected.result, atMs) === null);
+  }
 
   const challenge = new Error('Cloudflare challenge detected');
   challenge.connectionFailure = { type: 'cloudflare-challenge', source: 'ws-response', status: 403 };

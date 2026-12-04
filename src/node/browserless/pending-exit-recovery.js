@@ -483,12 +483,21 @@ function pendingExitSnapshotResolution(pendingExit, snapshotSafety, options = {}
       evidence: authority
     };
   }
-  if (freshnessAuthority && evidence.selfPresent === false && !pending.entryUnconfirmed) {
+  const notFoundStatuses = pending.httpStatuses.filter(status => status === 404).length;
+  const repeatedNotFoundLeave = pending.entryUnconfirmed
+    && pending.requestAttemptCount >= 12
+    && pending.httpStatuses.length >= 12
+    && notFoundStatuses === pending.httpStatuses.length;
+  if (freshnessAuthority && evidence.selfPresent === false
+    && (!pending.entryUnconfirmed || repeatedNotFoundLeave)) {
     return {
       active: false,
       cleared: true,
       reason: 'fresh-snapshot-self-absent',
       pendingExit: null,
+      absenceConfirmation: pending.entryUnconfirmed
+        ? 'fresh-complete-snapshot-plus-repeated-leave-404'
+        : 'fresh-complete-snapshot',
       evidence: authority,
       outcome: buildExitRecoveryOutcome(pending, {
         outcome: 'confirmed-absent',
@@ -803,6 +812,48 @@ function runPendingExitRecoverySelfTest() {
         lineageState: secondRollSample,
         requireLineageAuthority: true
       }).active === true);
+    const repeatedNotFoundEntry = normalizePendingExit({
+      ...hiddenEntry,
+      requestAttemptCount: 12,
+      httpStatuses: Array(12).fill(404)
+    }, nowMs);
+    const repeatedNotFoundResolution = pendingExitSnapshotResolution(
+      repeatedNotFoundEntry,
+      recoveryObservation({ tick: 900001 }),
+      { nowMs, lineageState: lineage(), requireLineageAuthority: true }
+    );
+    assert('fresh complete absence plus a full all-404 leave sequence clears an unconfirmed entry',
+      repeatedNotFoundResolution.cleared === true
+        && repeatedNotFoundResolution.absenceConfirmation === 'fresh-complete-snapshot-plus-repeated-leave-404');
+    const blockedSafetySnapshot = recoveryObservation({ tick: 900001 });
+    blockedSafetySnapshot.ok = false;
+    blockedSafetySnapshot.reason = 'active-near-login-point';
+    blockedSafetySnapshot.response.summary.safety = { ok: false, reason: 'active-near-login-point' };
+    assert('current login-point danger does not erase fresh global absence authority', pendingExitSnapshotResolution(
+      repeatedNotFoundEntry,
+      blockedSafetySnapshot,
+      { nowMs, lineageState: lineage(), requireLineageAuthority: true }
+    ).cleared === true);
+    const insufficientNotFoundEntry = normalizePendingExit({
+      ...hiddenEntry,
+      requestAttemptCount: 12,
+      httpStatuses: [404]
+    }, nowMs);
+    assert('one 404 cannot clear an unconfirmed entry', pendingExitSnapshotResolution(
+      insufficientNotFoundEntry,
+      recoveryObservation({ tick: 900001 }),
+      { nowMs, lineageState: lineage(), requireLineageAuthority: true }
+    ).active === true);
+    const mixedNotFoundEntry = normalizePendingExit({
+      ...hiddenEntry,
+      requestAttemptCount: 12,
+      httpStatuses: [...Array(11).fill(404), 502]
+    }, nowMs);
+    assert('mixed leave failures cannot clear an unconfirmed entry', pendingExitSnapshotResolution(
+      mixedNotFoundEntry,
+      recoveryObservation({ tick: 900001 }),
+      { nowMs, lineageState: lineage(), requireLineageAuthority: true }
+    ).active === true);
     const wsRecovery = pendingExitRecoveryEvent(pending, nowMs);
     assert('self presence remains exit-only until a new protected leave', present.active
       && present.reason === 'snapshot-self-present'

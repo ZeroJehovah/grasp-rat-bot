@@ -4962,15 +4962,32 @@ async function runReadOnlyCanary(config, options = {}) {
       && authoritativeInGameEvidence
       && (!authOpenFailure || snapshotSafetySelfPresent(result.snapshotSafety))
   );
+  const handshakeResponse = String(result.error || '').match(/^websocket unexpected response (\d{3})\b/i);
+  const rejectedHandshakeStatus = Number(handshakeResponse?.[1] || 0);
+  const rejectedHandshake = handshakeResponse
+    && rejectedHandshakeStatus >= 100
+    && rejectedHandshakeStatus <= 599
+    && rejectedHandshakeStatus !== 101;
   const rejectedBeforeEntry = authOpenFailure
     || result.connectionFailure?.type === 'cloudflare-challenge'
-    || /^websocket unexpected response 4\d\d\b/i.test(result.error || '');
+    || Boolean(rejectedHandshake);
+  if (openFailedBeforeTransport && rejectedHandshake && !authoritativeInGameEvidence && !protectedExitEvidence) {
+    // An HTTP response other than a successful WebSocket upgrade means this
+    // transport never opened. Do not turn a gateway/server rejection into an
+    // unconfirmed in-game entry that blocks the next login attempt.
+    log('canary-login-handshake-rejected-no-leave', {
+      statusCode: rejectedHandshakeStatus,
+      frameCount: Number(result.stats?.frameCount || 0),
+      error: result.error
+    });
+  }
   if ((transport || (openFailedBeforeTransport && pendingWsConnect))
     && !terminalBeforeWsActive && !recoveryConfirmedAbsent
     && !authoritativeInGameEvidence && !protectedExitEvidence
     && !rejectedBeforeEntry && config.userId && config.sessionToken) {
-    // A lost upgrade response or a short open window without self cannot
-    // prove absence. Keep the protected leave lifecycle even with zero frames.
+    // A timeout or socket that opened without self cannot prove absence.
+    // Keep the protected leave lifecycle even with zero frames; an explicit
+    // non-upgrade HTTP response takes the rejected-before-entry branch above.
     const connectError = result.error;
     const pendingConnectCancel = cancelPendingWsConnect('unconfirmed-entry');
     recordSafetyEvent(createSafetyEvent('ws-connect-unconfirmed-leave', {
