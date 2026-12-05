@@ -15,35 +15,72 @@ function runPanelPresentationSelfTest() {
     panelTargetRoles: panelTargetRolesCore,
     postKillPresentation: postKillPresentationCore,
     mapRemoteTargetPosition: mapRemoteTargetPositionCore,
-    integer: value => String(Math.round(value))
+    integer: value => String(Math.round(value)),
+    document: { getElementById: () => null },
+    setText: () => {},
+    setClass: () => {},
+    hpAttrs: hp => ({ className: Number(hp) >= 80 ? 'ok' : 'warn' })
   });
   vm.runInContext(script.slice(script.indexOf('    const value = v =>'), script.indexOf('    const pad2 =')), context);
   for (const name of ['targetIdentity', 'targetLabel', 'activeTarget', 'actionText', 'actionTitleText',
     'actionReasonDisplay', 'mapTargetMatchesPlayer', 'mapTargetMatchesCoin', 'isAfkNearbyPlayer',
     'mapTargetDescriptorRole', 'mapTargetNearbyRole', 'mapTargetPathColor', 'mapTargetPathPoint',
-    'mapTargetLineKey', 'mapTargetLineEntries', 'appendMapTargetDestinations']) {
+    'mapTargetLineKey', 'mapTargetLineEntries', 'appendMapTargetDestinations',
+    'invulnerableText', 'isInvulnerableNearbyPlayer', 'playerHpPresentation', 'battleSelfHpSummary',
+    'syncHpMeter', 'easyKillScorePresentation']) {
     const start = script.indexOf(`    function ${name}(`);
     const end = script.indexOf('\n    }', start) + '\n    }'.length;
     assert(start >= 0 && end > start, name);
     vm.runInContext(script.slice(start, end), context);
   }
+  const hpElements = {
+    battleSelfHp: { textContent: '', className: '' },
+    battleSelfHpFill: { style: { width: '' }, className: '', parentElement: { hidden: false } },
+    battleTargetHp: { textContent: '', className: '' },
+    battleTargetHpFill: { style: { width: '' }, className: '', parentElement: { hidden: false } }
+  };
+  context.document = { getElementById: id => hpElements[id] || null };
+  context.setText = (id, text) => { if (hpElements[id]) hpElements[id].textContent = text; };
+  context.setClass = (id, className) => { if (hpElements[id]) hpElements[id].className = className; };
+  check('self-invulnerability-replaces-hp-and-hides-bar', () => {
+    context.syncHpMeter('battleSelf', { hp: 48, maxHp: 100, invulnerableRemainingMs: 1601 });
+    assert.strictEqual(hpElements.battleSelfHp.textContent, '2s');
+    assert.strictEqual(hpElements.battleSelfHp.className, 'fighter-summary-hp info');
+    assert.strictEqual(hpElements.battleSelfHpFill.parentElement.hidden, true);
+    assert.strictEqual(context.battleSelfHpSummary({ hp: 48, maxHp: 100, invulnerableRemainingMs: 1601 }), '无敌 2s');
+    context.syncHpMeter('battleSelf', { hp: 48, maxHp: 100, invulnerableRemainingMs: 0 });
+    assert.strictEqual(hpElements.battleSelfHp.textContent, '48');
+    assert.strictEqual(hpElements.battleSelfHpFill.parentElement.hidden, false);
+    context.syncHpMeter('battleTarget', { hp: 80, maxHp: 100, invulnerableRemainingMs: 1601 });
+    assert.strictEqual(hpElements.battleTargetHp.textContent, '80');
+    assert.strictEqual(hpElements.battleTargetHpFill.parentElement.hidden, false);
+  });
+  check('easy-kill-hover-shows-actual-score', () => {
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(context.easyKillScorePresentation(7))), {
+      badgeScore: 3, title: '击杀分数 7'
+    });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(context.easyKillScorePresentation(2))), {
+      badgeScore: 2, title: '击杀分数 2'
+    });
+  });
   const nowMs = Date.parse('2026-11-07T01:00:00Z');
   const config = { nowMs };
   const primary = { type: 'enemy', userId: 9, name: 'retained-afk', x: 1000, y: 2000, drop: 38 };
   const secondary = { userId: 8, name: 'defender', x: 2000, y: 1000,
     combatRole: 'secondary', secondaryTarget: true, primaryTargetId: '', active: true };
   const mission = { active: true, targetId: '9', type: 'enemy', navigationTarget: primary };
-  const source = (action, combat = {}, nearby = {}) => ({
+  const source = (action, combat = {}, nearby = {}, self = {}, easyKillPlayers = null) => ({
     updatedAt: new Date(nowMs).toISOString(),
     runner: { mode: 'profit-live', running: true },
     stats: { currentSession: { online: true } },
     current: {
-      self: { userId: 7, hp: 86, x: -50000, y: -60000 },
+      self: { userId: 7, hp: 86, x: -50000, y: -60000, ...self },
       decision: { kind: action.kind, action, at: new Date(nowMs).toISOString(), tick: 20,
         input: { nearby: { compactVersion: 3, vr: 50000, ar: 14500, c: [], p: [], ...nearby } } },
       combatSummary: combat,
       profit: { mission }
-    }
+    },
+    easyKillPlayers
   });
   const compact = state => {
     const direct = buildCompactBrowserlessStatus(state, config);
@@ -77,6 +114,19 @@ function runPanelPresentationSelfTest() {
     assert.strictEqual(result.primary, null);
   });
   const coin = { type: 'coin', id: '8', amount: 40, x: 0, y: 0 };
+  check('battle-carries-self-invulnerability-countdown', () => {
+    const result = compact(source({ kind: 'combat-live', target: primary }, {
+      target: primary, self: { hp: 86 }
+    }, {}, { invulnerable: true, invulnerableRemainingMs: 2400 }));
+    assert.strictEqual(result.battle.self.invulnerable, true);
+    assert.strictEqual(result.battle.self.invulnerableRemainingMs, 2400);
+  });
+  check('compact-status-retains-easy-kill-score-for-hover-tooltip', () => {
+    const result = compact(source({ kind: 'recover' }, {}, {}, {}, {
+      players: [{ name: 'score-ten', score: 10 }]
+    }));
+    assert.deepStrictEqual(result.easyKillPlayers.p, [['score-ten', 10]]);
+  });
   check('pickup-owns-primary-instead-of-retained-player', () => {
     assert.strictEqual(compact(source({ kind: 'coin', target: coin }, { profitMission: mission })).targets.primary.type, 'coin');
   });

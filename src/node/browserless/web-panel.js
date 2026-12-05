@@ -3418,9 +3418,17 @@ function renderBrowserlessWebPanel() {
       const n = number(invMs);
       return n !== null && n !== 0;
     }
+    function playerHpPresentation(hp, invMs) {
+      const invulnerable = isInvulnerableNearbyPlayer(invMs);
+      return {
+        invulnerable,
+        text: invulnerable ? invulnerableText(invMs) : integer(hp)
+      };
+    }
     function playerHpCell(hp, invMs) {
-      if (isInvulnerableNearbyPlayer(invMs)) return { text: invulnerableText(invMs), className: 'info' };
-      return { text: integer(hp), className: hpAttrs(hp).className };
+      const presentation = playerHpPresentation(hp, invMs);
+      if (presentation.invulnerable) return { text: presentation.text, className: 'info' };
+      return { text: presentation.text, className: hpAttrs(hp).className };
     }
     function playerStaminaCell(staminaMs, afk, greenAfk) {
       if (afk) return { text: 'AFK', className: greenAfk ? 'ok' : '' };
@@ -3651,6 +3659,13 @@ function renderBrowserlessWebPanel() {
       node.textContent = value(name);
       return node;
     }
+    function easyKillScorePresentation(scoreValue) {
+      const score = number(scoreValue) || 1;
+      return {
+        badgeScore: Math.min(3, Math.max(1, Math.round(score))),
+        title: '击杀分数 ' + integer(score)
+      };
+    }
     function renderPlayerMemory(status) {
       const node = document.getElementById('playerMemoryPlayers');
       if (!node) return;
@@ -3674,8 +3689,10 @@ function renderBrowserlessWebPanel() {
       add.addEventListener('click', event => { event.stopPropagation(); showDynamicWhitelistPopover(add); });
       fragment.appendChild(add);
       for (const item of easyItems) {
-        const score = Math.min(3, Math.max(1, Math.round(number(item?.[1]) || 1)));
-        fragment.appendChild(createPlayerMemoryName(item?.[0], 'easy-kill-score-' + score));
+        const score = easyKillScorePresentation(item?.[1]);
+        const player = createPlayerMemoryName(item?.[0], 'easy-kill-score-' + score.badgeScore);
+        player.title = score.title;
+        fragment.appendChild(player);
       }
       for (const item of damageItems) fragment.appendChild(createPlayerMemoryName(Array.isArray(item) ? item?.[0] : item, 'damage-player-name'));
       node.replaceChildren(fragment);
@@ -3783,15 +3800,25 @@ function renderBrowserlessWebPanel() {
       if (seconds >= 5) return 'warn';
       return 'bad';
     }
+    function battleSelfHpSummary(actor) {
+      const hp = playerHpPresentation(actor?.hp, actor?.invulnerableRemainingMs);
+      return hp.invulnerable
+        ? '无敌 ' + hp.text
+        : hp.text + '/' + integer(actor?.maxHp || 100);
+    }
     function syncHpMeter(prefix, actor) {
       const hp = number(actor?.hp);
       const maxHpValue = number(actor?.maxHp);
       const maxHp = maxHpValue !== null && maxHpValue > 0 ? maxHpValue : 100;
+      const selfHp = playerHpPresentation(actor?.hp, actor?.invulnerableRemainingMs);
+      const showInvulnerability = prefix === 'battleSelf' && selfHp.invulnerable;
       const ratio = hp === null ? 0 : Math.max(0, Math.min(1, hp / maxHp));
-      setText(prefix + 'Hp', hp === null ? '--' : integer(hp));
-      setClass(prefix + 'Hp', 'fighter-summary-hp ' + hpAttrs(hp).className);
+      setText(prefix + 'Hp', showInvulnerability ? selfHp.text : (hp === null ? '--' : integer(hp)));
+      setClass(prefix + 'Hp', 'fighter-summary-hp ' + (showInvulnerability ? 'info' : hpAttrs(hp).className));
       const fill = document.getElementById(prefix + 'HpFill');
       if (!fill) return;
+      if (fill.parentElement) fill.parentElement.hidden = showInvulnerability;
+      if (showInvulnerability) return;
       const width = (ratio * 100).toFixed(1) + '%';
       if (fill.style.width !== width) fill.style.width = width;
       const tone = hpAttrs(hp).className;
@@ -3838,7 +3865,7 @@ function renderBrowserlessWebPanel() {
       syncHpMeter('battleTarget', battle.target);
       setInlineRichText('battleSelfStamina', battleStaminaFragments(battle.self), 'fighter-stamina');
       setInlineRichText('battleTargetStamina', battleStaminaFragments(battle.target), 'fighter-stamina');
-      setText('battleTitleMeta', (battle.self.name || '我方') + ' ' + integer(battle.self.hp) + '/' + integer(battle.self.maxHp || 100)
+      setText('battleTitleMeta', (battle.self.name || '我方') + ' ' + battleSelfHpSummary(battle.self)
         + ' vs ' + integer(battle.target.hp) + '/' + integer(battle.target.maxHp || 100) + ' ' + (battle.target.name || '敌方'));
       if (durationNode) {
         durationNode.dataset.battleStartedAt = battle.startedAt || '';

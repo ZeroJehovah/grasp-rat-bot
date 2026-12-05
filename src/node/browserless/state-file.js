@@ -2630,6 +2630,8 @@ function compactSelf(self) {
     vx: compactNumber(self.vx),
     vy: compactNumber(self.vy),
     hp: compactNumber(self.hp),
+    invulnerable: self.invulnerable === undefined || self.invulnerable === null ? null : Boolean(self.invulnerable),
+    invulnerableRemainingMs: compactNumber(self.invulnerableRemainingMs ?? self.invulnerable_remaining_ms),
     drop: compactNumber(self.drop ?? self.Drop ?? self.death_drop_coins ?? self.death_reward_preview),
     externalBalanceSnapshot: compactNumber(self.externalBalanceSnapshot ?? self.external_balance_snapshot),
     active: compactBoolean(self.active),
@@ -2910,6 +2912,11 @@ function compactBattleActor(value, fallback = {}) {
     stamina5sLimit: compact.stamina5sLimit ?? compactNumber(fallback.stamina5sLimit ?? fallback.stamina5sLimitMilli),
     stamina1h: compact.stamina1h ?? compactNumber(fallback.stamina1h ?? fallback.stamina1hRemainingMilli),
     stamina1d: compact.stamina1d ?? compactNumber(fallback.stamina1d ?? fallback.stamina1dRemainingMilli),
+    invulnerable: compact.invulnerable ?? (fallback.invulnerable === undefined || fallback.invulnerable === null
+      ? null
+      : Boolean(fallback.invulnerable)),
+    invulnerableRemainingMs: compact.invulnerableRemainingMs
+      ?? compactNumber(fallback.invulnerableRemainingMs ?? fallback.invulnerable_remaining_ms),
     active: compact.active ?? (fallback.active === undefined || fallback.active === null ? null : Boolean(fallback.active)),
     moving: compact.moving ?? (fallback.moving === undefined || fallback.moving === null ? null : Boolean(fallback.moving)),
     firing: compact.firing ?? (fallback.firing === undefined || fallback.firing === null ? null : Boolean(fallback.firing))
@@ -3291,7 +3298,7 @@ function compactEasyKillPlayers(value) {
     p: players.map(player => {
       const scoreValue = compactNumber(player?.score ?? player?.killScore ?? player?.killCount);
       const rounded = scoreValue === null ? null : Math.round(scoreValue);
-      const score = rounded === null || rounded <= 0 ? null : Math.min(3, rounded);
+      const score = rounded === null || rounded <= 0 ? null : rounded;
       return [compactString(player?.name, 96), score];
     }).filter(row => row[0] && row[1] !== null).slice(0, 160)
   };
