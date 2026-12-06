@@ -13,6 +13,8 @@ const DEFAULT_RECORD_THRESHOLD = 50;
 const DEFAULT_SNAPSHOT_GAP_MS = 30 * 1000;
 const MAX_BALANCE_SNAPSHOTS = 400;
 const EXTERNAL_BALANCE_RAW_PER_COIN = 500000;
+const BALANCE_TICK_MS = 50;
+const BALANCE_TICK_RECEIPT_SLACK_MS = 1000;
 
 function cloneJson(value) {
   if (value === null || value === undefined) return value;
@@ -44,6 +46,7 @@ function balanceSnapshotOrdering(previous, observation) {
   const observedSource = String(observation?.source || 'snapshot');
   const previousTick = numberOrNull(previous?.tick);
   const previousAtMs = timestampOrNull(previous?.atMs);
+  const previousTickAtMs = timestampOrNull(previous?.tickAtMs) ?? previousAtMs;
   const previousSource = String(previous?.source || '');
   const epoch = Math.max(1, Number(previous?.epoch || 1) || 1);
   const resetCeiling = numberOrNull(previous?.resetCeiling);
@@ -95,12 +98,20 @@ function balanceSnapshotOrdering(previous, observation) {
       resetCeiling
     };
   }
-  if (observedTick > previousTick) {
-    if (!realtimeBalanceSource(observedSource)
-      && resetCeiling !== null
-      && observedTick <= resetCeiling) {
+  if (!realtimeBalanceSource(observedSource) && resetCeiling !== null) {
+    // A pre-reset HTTP tick can look newer than the restarted clock. Reject
+    // ticks beyond what the current epoch could have reached, rather than
+    // rejecting its entire overlap with the old epoch (potentially all day).
+    // Use the accepted tick's receipt time: rejected observations must not
+    // freeze this horizon. A small allowance covers different HTTP/WS delays.
+    const elapsedMs = Math.max(0, observedAtMs - (previousTickAtMs ?? observedAtMs));
+    const maximumTick = previousTick
+      + Math.ceil((elapsedMs + BALANCE_TICK_RECEIPT_SLACK_MS) / BALANCE_TICK_MS);
+    if (observedTick > maximumTick) {
       return rejected('prior-epoch-http-tick');
     }
+  }
+  if (observedTick > previousTick) {
     return {
       accepted: true,
       advanced: true,
@@ -146,11 +157,7 @@ function balanceSnapshotOrdering(previous, observation) {
       resetCeiling: Math.max(Number(resetCeiling || 0) || 0, previousTick)
     };
   }
-  return rejected(
-    resetCeiling !== null && observedTick <= resetCeiling
-      ? 'prior-epoch-http-tick'
-      : 'older-http-tick'
-  );
+  return rejected('older-http-tick');
 }
 
 function balanceRecordOrdering(record, order, balance, detail = {}) {
@@ -675,6 +682,7 @@ function createHighDropPlayerTracker(options = {}) {
       tick: store.balanceSnapshotTick,
       source: store.balanceSnapshotTickSource,
       atMs: previousBalanceTickAt,
+      tickAtMs: store.balanceSnapshotTickAt,
       epoch: store.balanceSnapshotTickEpoch,
       resetCeiling: store.balanceSnapshotTickResetCeiling
     }, {

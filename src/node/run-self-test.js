@@ -36257,6 +36257,139 @@ async function runSelfTest() {
       want: 'prior-epoch-http-tick|1|1|2|1|70000000|71000000|6|2'
     },
     {
+      name: 'browserless high drop balances advance below the old epoch ceiling after restart',
+      got: () => withTempDirForTest(async dir => {
+        const start = Date.UTC(2026, 11, 5, 16, 0, 0);
+        let at = start;
+        const file = path.join(dir, 'balance-epoch-overlap.json');
+        let tracker = createHighDropPlayerTracker({ file, now: () => at });
+        const observe = (seconds, tick, source, selfBalance, peerBalance, newBalance) => {
+          at = start + seconds * 1000;
+          return tracker.observeSnapshot({ tick, entities: [
+            { user_id: 7, external_balance_snapshot: selfBalance },
+            { user_id: 8, name: 'existing-peer', drop: 600, external_balance_snapshot: peerBalance },
+            ...(newBalance ? [{
+              user_id: 9, name: 'new-peer', drop: 1000, external_balance_snapshot: newBalance
+            }] : [])
+          ] }, { source, selfUserId: 7, observedAtMs: at }).balanceOrdering;
+        };
+        observe(2, 1679141, 'gap-http', 100000000, 70000000);
+        observe(42, 592, 'ws', 100500000, 70000000);
+        const old = observe(43, 1679141, 'gap-http', 200000000, 200000000);
+        tracker = createHighDropPlayerTracker({ file, now: () => at });
+        const first = observe(62, 661, 'gap-http', 101000000, 71000000, 30000000);
+        const duplicate = observe(63, 661, 'gap-http', 101000000, 71000000, 30000000);
+        observe(92, 900, 'gap-http', 101500000, 71500000, 31000000);
+        const delayed = observe(93, 1679141, 'gap-http', 200000000, 200000000, 200000000);
+        const status = createHighDropPlayerTracker({ file, now: () => at }).status(at);
+        const peer = status.players.find(player => player.userId === 8);
+        const fresh = status.players.find(player => player.userId === 9);
+        return [
+          old.snapshot.reason, first.snapshot.outcome, first.players.accepted,
+          duplicate.self.outcome, duplicate.players.duplicate, delayed.snapshot.reason,
+          status.balanceSnapshotTickEpoch, status.balanceSnapshotTick,
+          status.selfBalanceIncomeCoins, status.selfExternalBalanceSnapshot,
+          peer.initialExternalBalanceSnapshot, peer.externalBalanceSnapshot,
+          fresh.initialExternalBalanceSnapshot, fresh.externalBalanceSnapshot,
+          fresh.externalBalanceSnapshotSource, status.balanceSnapshotTickResetCeiling
+        ].join('|');
+      }),
+      want: 'prior-epoch-http-tick|accepted|2|duplicate|2|prior-epoch-http-tick|2|900|3|101500000|70000000|71500000|30000000|31000000|gap-http|1679141'
+    },
+    {
+      name: 'browserless high drop balances recover using accepted tick time after repeated rejections',
+      got: () => withTempDirForTest(async dir => {
+        const start = Date.UTC(2026, 11, 6, 1, 0, 0);
+        let at = start;
+        const file = path.join(dir, 'balance-rejected-clock.json');
+        let tracker = createHighDropPlayerTracker({ file, now: () => at });
+        const observe = (seconds, tick, source, balance, peers = []) => {
+          at = start + seconds * 1000;
+          return tracker.observeSnapshot({ tick, entities: [
+            { user_id: 7, external_balance_snapshot: balance }, ...peers
+          ] }, { source, selfUserId: 7, observedAtMs: at }).balanceOrdering;
+        };
+        observe(0, 1000, 'ws', 100000000);
+        observe(1, 5, 'ws', 100500000);
+        const first = observe(20, 900, 'gap-http', 200000000);
+        const second = observe(30, 900, 'gap-http', 200000000);
+        tracker = createHighDropPlayerTracker({ file, now: () => at });
+        const recovered = observe(45, 800, 'gap-http', 101000000, [
+          { user_id: 8, name: 'off-screen-peer', drop: 600, external_balance_snapshot: 70000000 }
+        ]);
+        const status = tracker.status(at);
+        return [
+          first.snapshot.reason, second.snapshot.reason, recovered.snapshot.outcome,
+          recovered.players.accepted, status.balanceSnapshotTick,
+          status.selfBalanceIncomeCoins, status.selfExternalBalanceSnapshot,
+          status.players[0].externalBalanceSnapshot,
+          JSON.parse(fs.readFileSync(file, 'utf8')).balanceSnapshotTickAt === new Date(at).toISOString()
+        ].join('|');
+      }),
+      want: 'prior-epoch-http-tick|prior-epoch-http-tick|accepted|1|800|2|101000000|70000000|true'
+    },
+    {
+      name: 'browserless high drop peer balances refresh behind the WS tick within a reset epoch',
+      got: () => withTempDirForTest(async dir => {
+        const start = Date.UTC(2026, 11, 6, 1, 0, 0);
+        let at = start;
+        const tracker = createHighDropPlayerTracker({
+          file: path.join(dir, 'balance-reset-local-subset.json'), now: () => at
+        });
+        const observe = (seconds, tick, source, entities) => {
+          at = start + seconds * 1000;
+          return tracker.observeSnapshot({ tick, entities }, {
+            source, selfUserId: 7, observedAtMs: at
+          }).balanceOrdering;
+        };
+        observe(0, 1000, 'ws', [
+          { user_id: 7, external_balance_snapshot: 100000000 },
+          { user_id: 8, drop: 600, external_balance_snapshot: 70000000 }
+        ]);
+        observe(1, 5, 'ws', [{ user_id: 7, external_balance_snapshot: 100000000 }]);
+        observe(6, 100, 'ws', [{ user_id: 7, external_balance_snapshot: 101000000 }]);
+        const fresh = observe(7, 90, 'gap-http', [
+          { user_id: 7, external_balance_snapshot: 100500000 },
+          { user_id: 8, drop: 601, external_balance_snapshot: 71000000 }
+        ]);
+        const stale = observe(8, 89, 'gap-http', [
+          { user_id: 8, drop: 602, external_balance_snapshot: 70500000 }
+        ]);
+        const status = tracker.status(at);
+        const peer = status.players[0];
+        return [
+          fresh.snapshot.reason, fresh.self.reason, fresh.players.reset, stale.players.stale,
+          status.selfBalanceIncomeCoins, status.selfExternalBalanceSnapshot,
+          peer.initialExternalBalanceSnapshot, peer.externalBalanceSnapshot,
+          peer.externalBalanceSnapshotTick, peer.externalBalanceSnapshotEpoch
+        ].join('|');
+      }),
+      want: 'older-http-tick|older-http-tick|1|1|2|101000000|70000000|71000000|90|2'
+    },
+    {
+      name: 'browserless high drop reset epoch horizon bounds HTTP ticks with receipt slack',
+      got: () => withTempDirForTest(async dir => {
+        const start = Date.UTC(2026, 11, 6, 1, 0, 0);
+        return [45, 46, 900, 1001].map(tick => {
+          const tracker = createHighDropPlayerTracker({
+            file: path.join(dir, `balance-horizon-${tick}.json`), now: () => start
+          });
+          tracker.observeSnapshot({ tick: 1000, entities: [] }, {
+            source: 'ws', observedAtMs: start
+          });
+          tracker.observeSnapshot({ tick: 5, entities: [] }, {
+            source: 'ws', observedAtMs: start + 1000
+          });
+          const result = tracker.observeSnapshot({ tick, entities: [{
+            user_id: 8, drop: 600, external_balance_snapshot: 70000000
+          }] }, { source: 'gap-http', observedAtMs: start + 2000 });
+          const balance = tracker.status(start + 2000).players[0].externalBalanceSnapshot;
+          return `${result.balanceOrdering.snapshot.reason}:${balance}`;
+        }).join('|');
+      }),
+      want: 'tick-advanced:70000000|prior-epoch-http-tick:null|prior-epoch-http-tick:null|prior-epoch-http-tick:null'
+    },
+    {
       name: 'browserless high drop peers clear yesterday tick ordering during rollover and startup',
       got: () => withTempDirForTest(async dir => {
         let at = Date.UTC(2026, 10, 16, 15, 59, 50);
@@ -40322,7 +40455,7 @@ async function runSelfTest() {
         const panelText = renderBrowserlessWebPanel();
         const panelScript = panelText.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         return String([
-          compact.easyKillPlayers.p.map(item => item.join(',')).join(';') === 'score-one,1;score-two,2;score-three,3;score-ten,3',
+          compact.easyKillPlayers.p.map(item => item.join(',')).join(';') === 'score-one,1;score-two,2;score-three,3;score-ten,10',
           compact.dailyDamagePlayers.day === '2026-07-14',
           compact.dailyDamagePlayers.p.join(',') === 'damager',
           compact.dynamicWhitelist.p.join(',') === 'friendly',
@@ -40371,7 +40504,9 @@ async function runSelfTest() {
           panelScript.includes("cancel.textContent = '取消'"),
           panelScript.includes("label.textContent = '移除 ' + name + '?'"),
           panelScript.includes("node.title = '点击移除白名单并加入行走的金币'"),
-          panelScript.includes("createPlayerMemoryName(item?.[0], 'easy-kill-score-' + score)"),
+          panelScript.includes("createPlayerMemoryName(item?.[0], 'easy-kill-score-' + score.badgeScore)"),
+          panelScript.includes("title: '击杀分数 ' + integer(score)"),
+          panelScript.includes('player.title = score.title;'),
           panelText.indexOf('id="highDropPlayers"') < panelText.indexOf('id="playerMemoryPlayers"'),
           panelText.indexOf('id="playerMemoryPlayers"') < panelText.indexOf('id="nearbyGrid"')
         ].every(Boolean));
@@ -40498,7 +40633,9 @@ async function runSelfTest() {
           panelScript.includes("setInlineRichText('battleSelfStamina', battleStaminaFragments(battle.self), 'fighter-stamina')"),
           panelScript.includes("setInlineRichText('battleTargetStamina', battleStaminaFragments(battle.target), 'fighter-stamina')"),
           panelScript.includes("setText('battleMovementDistance', distance(battle.movementDistance))"),
-          panelScript.includes("setText(prefix + 'Hp', hp === null ? '--' : integer(hp))"),
+          panelScript.includes("setText(prefix + 'Hp', showInvulnerability ? selfHp.text : (hp === null ? '--' : integer(hp)))"),
+          panelScript.includes('if (fill.parentElement) fill.parentElement.hidden = showInvulnerability;'),
+          panelScript.includes('if (showInvulnerability) return;'),
           panelScript.includes("if (actor.moving && actor.firing) return '移动+开火'"),
           panelScript.includes("return '静止'"),
           panelScript.includes("{ text: unit(actor?.stamina5s), className: battleStaminaClass(actor) }"),
