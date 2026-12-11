@@ -164,9 +164,6 @@ function verifyRelease(rootArg, options = {}) {
   if (options.requireRuntimeCompatible) {
     if (manifest.runtime?.platform !== process.platform) fail(`release platform mismatch: ${manifest.runtime?.platform || 'missing'} != ${process.platform}`);
     if (manifest.runtime?.arch !== process.arch) fail(`release architecture mismatch: ${manifest.runtime?.arch || 'missing'} != ${process.arch}`);
-    if (String(manifest.runtime?.nodeModulesAbi || '') !== String(process.versions.modules || '')) {
-      fail(`release Node ABI mismatch: ${manifest.runtime?.nodeModulesAbi || 'missing'} != ${process.versions.modules || 'missing'}`);
-    }
   }
 
   return {
@@ -213,7 +210,7 @@ function usage() {
     '  --require-read-only          Reject writable release files or directories.',
     '  --require-root-owned         Require uid/gid 0 for the complete release tree.',
     '  --require-directory-id       Require the directory basename to equal releaseId.',
-    '  --require-runtime-compatible Require platform, architecture, and Node ABI compatibility.',
+    '  --require-runtime-compatible Require platform and architecture compatibility.',
     '  --human                      Print a compact human-readable result.'
   ].join('\n');
 }

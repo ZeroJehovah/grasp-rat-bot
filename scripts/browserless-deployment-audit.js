@@ -362,10 +362,9 @@ function auditDeployment(options = {}, deps = {}) {
     const compatible = Number.isInteger(major)
       && major >= 22
       && runtimeReport.platform === expectedRuntime.platform
-      && runtimeReport.arch === expectedRuntime.arch
-      && String(runtimeReport.nodeModulesAbi) === String(expectedRuntime.nodeModulesAbi);
+      && runtimeReport.arch === expectedRuntime.arch;
     addCheck(checks, 'node-runtime-integrity', compatible,
-      `${runtimeNode}, node=${runtimeReport.version || 'missing'}, abi=${runtimeReport.nodeModulesAbi || 'missing'}, buildNode=${expectedRuntime.node || 'missing'}, buildAbi=${expectedRuntime.nodeModulesAbi || 'missing'}, platform=${runtimeReport.platform || 'missing'}, arch=${runtimeReport.arch || 'missing'}`);
+      `${runtimeNode}, node=${runtimeReport.version || 'missing'}, buildNode=${expectedRuntime.node || 'missing'}, platform=${runtimeReport.platform || 'missing'}, arch=${runtimeReport.arch || 'missing'}`);
   } catch (error) {
     addCheck(checks, 'node-runtime-integrity', false, error.message);
   }

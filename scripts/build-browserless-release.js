@@ -277,13 +277,10 @@ async function buildRelease(options) {
     copyFile(path.join(nativeRoot, 'package.json'), path.join(outputDir, 'node_modules', 'better-sqlite3', 'package.json'));
     copyTree(path.join(nativeRoot, 'lib'), path.join(outputDir, 'node_modules', 'better-sqlite3', 'lib'));
     copyFile(
-      path.join(nativeRoot, 'build', 'Release', 'better_sqlite3.node'),
-      path.join(outputDir, 'node_modules', 'better-sqlite3', 'build', 'Release', 'better_sqlite3.node'),
+      path.join(nativeRoot, 'prebuilds', `${process.platform}-${process.arch}.node`),
+      path.join(outputDir, 'node_modules', 'better-sqlite3', 'prebuilds', `${process.platform}-${process.arch}.node`),
       0o555
     );
-    for (const name of ['bindings', 'file-uri-to-path']) {
-      copyTree(path.join(repositoryNodeModules, name), path.join(outputDir, 'node_modules', name));
-    }
     writeText(path.join(outputDir, 'package.json'), JSON.stringify({ private: true, type: 'commonjs' }, null, 2) + '\n');
     writeText(path.join(outputDir, 'release.env'), [
       `GRASP_RAT_BROWSERLESS_REVISION=${sourceRevision.slice(0, 12)}`,
@@ -324,8 +321,7 @@ async function buildRelease(options) {
         },
         nativeDependencies: {
           'better-sqlite3': packageVersion(path.join(repositoryNodeModules, 'better-sqlite3', 'package.json')),
-          bindings: packageVersion(path.join(repositoryNodeModules, 'bindings', 'package.json')),
-          'file-uri-to-path': packageVersion(path.join(repositoryNodeModules, 'file-uri-to-path', 'package.json'))
+          'node-addon-api': packageVersion(path.join(repositoryNodeModules, 'node-addon-api', 'package.json'))
         },
         optionalExternalModules: ['bufferutil', 'utf-8-validate'],
         preservedModules,
