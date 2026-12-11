@@ -38,10 +38,9 @@ Review `deploy/browserless-runner.env.example` for configuration. Supply credent
 
 ```bash
 git push origin HEAD:main
-NODE_BIN=/opt/grasp-rat-browserless/runtime/node-v22.23.2-linux-arm64/bin/node \
-  scripts/deploy-browserless-release.sh --revision "$(git rev-parse HEAD)"
+scripts/deploy-browserless-release.sh --revision "$(git rev-parse HEAD)"
 ```
 
-The deployment transaction builds from that exact Git object, validates the artifact and performance gate, installs an immutable release, restarts the service, and verifies the manifest, process directory, health and runtime revision. Configure `NODE_BIN` for the validated service runtime on a new host.
+The deployment transaction builds from that exact Git object, validates the artifact and performance gate, installs an immutable release, restarts the service, and verifies the manifest, process directory, health and runtime revision. The build, benchmark, audit and service use the host `/usr/bin/node`; no service-local Node copy is installed.
 
 The local status page is served on `http://127.0.0.1:18767/` by default and uses `GRASP_RAT_BROWSERLESS_WEB_TOKEN`. Map expand/collapse SVGs are adapted from [Feather v4.29.2](https://github.com/feathericons/feather/tree/v4.29.2/icons), under the MIT license included in the page source.

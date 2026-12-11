@@ -12,7 +12,6 @@ const {
 } = require('../src/node/browserless/state-file');
 const { DEFAULTS: BROWSERLESS_CONFIG_DEFAULTS } = require('../src/node/browserless/config');
 const { verifyRelease, releaseWhitelistFile } = require('./verify-browserless-release');
-const { runtimeNodePath, verifyNodeRuntime } = require('./browserless-node-runtime');
 
 const DEFAULT_SERVICE_NAME = 'grasp-rat-browserless-runner';
 const DEFAULT_UNIT_PATH = `/etc/systemd/system/${DEFAULT_SERVICE_NAME}.service`;
@@ -21,6 +20,7 @@ const DEFAULT_DATA_DIR = '/var/lib/grasp-rat-browserless';
 const DEFAULT_LOG_DIR = '/var/log/grasp-rat-browserless';
 const DEFAULT_RELEASE_ROOT = '/opt/grasp-rat-browserless';
 const DEFAULT_SOURCE_DIR = '/home/ubuntu/grasp-rat-bot/src';
+const SYSTEM_NODE_PATH = '/usr/bin/node';
 const VALID_ENV_MODES = new Set(['safe', 'live', 'any']);
 const VALID_CONTROL_MODES = new Set(['read-only', 'movement-only', 'non-combat-profit', 'profit-live', 'combat-dry-run', 'combat-live']);
 const VALID_CANARY_PROFILES = new Set(['read-only', 'movement-only', 'profit', 'combat-dry-run', 'combat-live']);
@@ -281,7 +281,13 @@ function auditDeployment(options = {}, deps = {}) {
   const runCommand = deps.runCommand || commandRunner;
   const networkInterfaces = typeof deps.networkInterfaces === 'function' ? deps.networkInterfaces : os.networkInterfaces;
   const releaseVerifier = deps.verifyRelease || verifyRelease;
-  const nodeRuntimeVerifier = deps.verifyNodeRuntime || verifyNodeRuntime;
+  const readNodeRuntimeMetadata = deps.readNodeRuntimeMetadata || (() => {
+    const result = runCommand(SYSTEM_NODE_PATH, ['-p',
+      'JSON.stringify({version:process.version,nodeModulesAbi:process.versions.modules,platform:process.platform,arch:process.arch})'
+    ]);
+    if (result.status !== 0) throw new Error(result.stderr.trim() || result.error || `failed to inspect ${SYSTEM_NODE_PATH}`);
+    return JSON.parse(result.stdout);
+  });
   const readProcFile = deps.readProcFile || (file => fs.readFileSync(file));
   const checks = [];
 
@@ -348,10 +354,18 @@ function auditDeployment(options = {}, deps = {}) {
   const workingDirectory = unitValue(unit.text, 'WorkingDirectory');
   const environmentFiles = unitValues(unit.text, 'EnvironmentFile').map(normalizeEnvironmentFile);
   const execStart = unitValue(unit.text, 'ExecStart');
-  const runtimeNode = runtimeNodePath(releaseRoot);
+  const runtimeNode = SYSTEM_NODE_PATH;
   try {
-    const runtimeReport = nodeRuntimeVerifier(runtimeNode, manifest.runtime || {});
-    addCheck(checks, 'node-runtime-integrity', true, `${runtimeNode}, node=${runtimeReport.node}, abi=${runtimeReport.nodeModulesAbi}, sha256=${runtimeReport.executableSha256}`);
+    const runtimeReport = readNodeRuntimeMetadata();
+    const expectedRuntime = manifest.runtime || {};
+    const major = Number(String(runtimeReport.version || '').replace(/^v/, '').split('.')[0]);
+    const compatible = Number.isInteger(major)
+      && major >= 22
+      && runtimeReport.platform === expectedRuntime.platform
+      && runtimeReport.arch === expectedRuntime.arch
+      && String(runtimeReport.nodeModulesAbi) === String(expectedRuntime.nodeModulesAbi);
+    addCheck(checks, 'node-runtime-integrity', compatible,
+      `${runtimeNode}, node=${runtimeReport.version || 'missing'}, abi=${runtimeReport.nodeModulesAbi || 'missing'}, buildNode=${expectedRuntime.node || 'missing'}, buildAbi=${expectedRuntime.nodeModulesAbi || 'missing'}, platform=${runtimeReport.platform || 'missing'}, arch=${runtimeReport.arch || 'missing'}`);
   } catch (error) {
     addCheck(checks, 'node-runtime-integrity', false, error.message);
   }
@@ -555,7 +569,7 @@ module.exports = {
   parseNullEnv,
   parseSystemctlShow,
   resolveCurrentRelease,
-  runtimeNodePath,
+  SYSTEM_NODE_PATH,
   unitValue,
   unitValues
 };

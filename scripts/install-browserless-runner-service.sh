@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-NODE_BIN="${NODE_BIN:-/home/ubuntu/.local/node/node-v22.23.2-linux-arm64/bin/node}"
+NODE_BIN="/usr/bin/node"
 SERVICE_NAME="grasp-rat-browserless-runner"
 APP_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 UNIT_SOURCE="${APP_DIR}/deploy/browserless-runner.service"
@@ -98,10 +98,6 @@ $SUDO "$NODE_BIN" "$VERIFY_SCRIPT" "$(readlink -f "$RELEASE_ROOT/current")" \
   --require-root-owned \
   --require-directory-id \
   --require-runtime-compatible >/dev/null
-$SUDO "$NODE_BIN" "$APP_DIR/scripts/browserless-node-runtime.js" \
-  --verify --release-root "$RELEASE_ROOT" \
-  --manifest "$RELEASE_ROOT/current/release-manifest.json" >/dev/null
-
 $SUDO install -d -m 0755 "$(dirname "$UNIT_DEST")"
 $SUDO install -m 0644 "$UNIT_SOURCE" "$UNIT_DEST"
 $SUDO install -d -m 0750 "$DATA_DIR"

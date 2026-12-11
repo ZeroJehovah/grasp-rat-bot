@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-NODE_BIN="${NODE_BIN:-/home/ubuntu/.local/node/node-v22.23.2-linux-arm64/bin/node}"
+NODE_BIN="/usr/bin/node"
 APP_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 SERVICE_NAME="grasp-rat-browserless-runner.service"
 ENV_PATH="/etc/grasp-rat/browserless-runner.env"
@@ -107,7 +107,6 @@ RELEASE_TOOLING=(
   scripts/activate-browserless-release.sh
   scripts/build-browserless-release.js
   scripts/browserless-deployment-audit.js
-  scripts/browserless-node-runtime.js
   scripts/deploy-browserless-release.sh
   scripts/install-browserless-release.sh
   scripts/install-browserless-runner-service.sh
@@ -130,11 +129,10 @@ if ! "${SUDO[@]}" test -f "$ENV_PATH"; then
   exit 1
 fi
 
-# Pin only this service's interpreter. Do not change the host's /usr/bin/node
-# or depend on sudo's PATH selecting the same ABI as the build process.
-"${SUDO[@]}" "$NODE_BIN" "$APP_DIR/scripts/browserless-node-runtime.js" \
-  --install --source "$NODE_BIN" --release-root "$RELEASE_ROOT"
-NODE_BIN="$RELEASE_ROOT/runtime/node-v22.23.2-linux-arm64/bin/node"
+if [ ! -x "$NODE_BIN" ]; then
+  echo "System Node runtime is missing or not executable: $NODE_BIN" >&2
+  exit 1
+fi
 export NODE_BIN
 
 if [ -z "$BUILD_ROOT" ]; then

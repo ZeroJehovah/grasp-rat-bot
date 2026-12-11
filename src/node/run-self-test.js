@@ -293,7 +293,7 @@ const {
 } = require('../../scripts/browserless-action-parity-audit');
 const {
   auditDeployment: auditBrowserlessDeployment,
-  runtimeNodePath: browserlessRuntimeNodePath
+  SYSTEM_NODE_PATH
 } = require('../../scripts/browserless-deployment-audit');
 const {
   calculateArtifactDigest: calculateBrowserlessReleaseDigest,
@@ -31901,7 +31901,7 @@ async function runSelfTest() {
           unit.includes('EnvironmentFile=/etc/grasp-rat/browserless-runner.env'),
           unit.includes('EnvironmentFile=/opt/grasp-rat-browserless/current/release.env'),
           unit.includes('WorkingDirectory=/opt/grasp-rat-browserless/current'),
-          unit.includes(`ExecStart=${browserlessRuntimeNodePath()} browserless-runner.cjs`),
+          unit.includes(`ExecStart=${SYSTEM_NODE_PATH} browserless-runner.cjs`),
           unit.includes('Nice=-10'),
           unit.includes('TimeoutStopSec=infinity'),
           unit.includes('ReadOnlyPaths=/opt/grasp-rat-browserless'),
@@ -31953,7 +31953,7 @@ async function runSelfTest() {
           releaseBuilder.includes("'browserless-runner.cjs'"),
           releaseBuilder.includes("'benchmark-browserless-hot-path.cjs'"),
           releaseBuilder.includes("'decision-worker-thread.js'"),
-          releaseBuilder.includes('browserlessReleaseBuildDependencies'),
+          releaseBuilder.includes("undici: path.join(repositoryNodeModules, 'undici', 'package.json')"),
           releaseVerifier.includes('artifact digest mismatch'),
           releaseVerifier.includes('release symlink is forbidden'),
           releaseInstaller.includes('chown -R root:root'),
@@ -31992,7 +31992,7 @@ async function runSelfTest() {
           runtimeRevision: sourceRevision.slice(0, 12),
           builtAt: '2026-08-14T00:00:00.000Z',
           runtime: {
-            node: process.version,
+            node: 'v999.0.0',
             nodeModulesAbi: process.versions.modules,
             platform: process.platform,
             arch: process.arch
@@ -32136,7 +32136,7 @@ async function runSelfTest() {
         const releaseId = `${runtimeRevision}-${artifactDigest.slice(0, 12)}`;
         const releaseDir = path.join(releasesDir, releaseId);
         const currentLink = path.join(releaseRoot, 'current');
-        const runtimeNode = browserlessRuntimeNodePath(releaseRoot);
+        const runtimeNode = SYSTEM_NODE_PATH;
         fs.mkdirSync(path.join(appDir, '.git'), { recursive: true });
         fs.mkdirSync(releaseDir, { recursive: true });
         fs.mkdirSync(dataDir, { recursive: true });
@@ -32250,10 +32250,14 @@ async function runSelfTest() {
             artifactDigest,
             fileCount: 0
           }),
-          verifyNodeRuntime: (executable, expected) => {
+          readNodeRuntimeMetadata: () => {
             if (overrides.runtimeMismatch) throw new Error('Node runtime nodeModulesAbi mismatch');
-            if (executable !== runtimeNode || expected.nodeModulesAbi !== process.versions.modules) throw new Error('invalid runtime verification inputs');
-            return { ok: true, ...expected, executableSha256: 'c'.repeat(64) };
+            return {
+              version: process.version,
+              nodeModulesAbi: process.versions.modules,
+              platform: process.platform,
+              arch: process.arch
+            };
           },
           networkInterfaces: () => ({
             enp0s6: [
@@ -32363,9 +32367,9 @@ async function runSelfTest() {
           envMode: 'live'
         }, auditDepsFor({ sourceReadable: true }));
         const wrongExecutable = auditBrowserlessDeployment({ ...commonOptions, envMode: 'live' },
-          auditDepsFor({ processExecutable: '/usr/bin/node' }));
+          auditDepsFor({ processExecutable: '/bin/false' }));
         const wrongRuntimeCommand = auditBrowserlessDeployment({ ...commonOptions, envMode: 'live' },
-          auditDepsFor({ commandLine: '/usr/bin/node\0browserless-runner.cjs\0' }));
+          auditDepsFor({ commandLine: '/bin/false\0browserless-runner.cjs\0' }));
         const wrongNodeAbi = auditBrowserlessDeployment({ ...commonOptions, envMode: 'live' },
           auditDepsFor({ runtimeMismatch: true }));
         const missingMainPid = auditBrowserlessDeployment({

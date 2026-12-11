@@ -11,14 +11,16 @@
     "test:headless-demo": "node scripts/headless-demo-self-test.js"
   },
   "devDependencies": {
-    "esbuild": "0.25.11"
+    "@fastify/busboy": "2.0.0",
+    "esbuild": "0.25.11",
+    "undici": "5.26.3"
   },
   "dependencies": {
-    "better-sqlite3": "11.10.0",
+    "better-sqlite3": "13.2.0",
     "ws": "^8.21.0"
   },
-  "browserlessReleaseBuildDependencies": {
-    "undici": "5.26.3",
-    "@fastify/busboy": "2.0.0"
+  "allowScripts": {
+    "better-sqlite3@13.2.0": true,
+    "esbuild@0.25.11": true
   }
 }

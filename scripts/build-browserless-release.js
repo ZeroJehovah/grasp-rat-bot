@@ -84,9 +84,6 @@ function normalizeInput(input, sourceDir, repositoryNodeModules) {
   if (resolved === repositoryNodeModules || resolved.startsWith(repositoryNodeModules + path.sep)) {
     return `node_modules/${path.relative(repositoryNodeModules, resolved).split(path.sep).join('/')}`;
   }
-  if (resolved === '/usr/share/nodejs' || resolved.startsWith('/usr/share/nodejs/')) {
-    return `system-nodejs/${path.relative('/usr/share/nodejs', resolved).split(path.sep).join('/')}`;
-  }
   return `external-build-input/${resolved}`;
 }
 
@@ -189,12 +186,13 @@ function archiveSource(repositoryRoot, sourceRevision, tempRoot) {
 
 function assertBuildDependencies(sourceDir, repositoryNodeModules) {
   const lock = JSON.parse(fs.readFileSync(path.join(sourceDir, 'package-lock.json'), 'utf8'));
-  const packageMeta = JSON.parse(fs.readFileSync(path.join(sourceDir, 'package.json'), 'utf8'));
   const expected = name => lock.packages?.[`node_modules/${name}`]?.version || '';
   const installedPackages = {
     esbuild: path.join(repositoryNodeModules, 'esbuild', 'package.json'),
     ws: path.join(repositoryNodeModules, 'ws', 'package.json'),
-    'better-sqlite3': path.join(repositoryNodeModules, 'better-sqlite3', 'package.json')
+    'better-sqlite3': path.join(repositoryNodeModules, 'better-sqlite3', 'package.json'),
+    undici: path.join(repositoryNodeModules, 'undici', 'package.json'),
+    '@fastify/busboy': path.join(repositoryNodeModules, '@fastify/busboy', 'package.json')
   };
   for (const [name, file] of Object.entries(installedPackages)) {
     const actual = packageVersion(file);
@@ -202,18 +200,7 @@ function assertBuildDependencies(sourceDir, repositoryNodeModules) {
       fail(`${name} dependency mismatch: lock=${expected(name) || 'missing'} installed=${actual}`);
     }
   }
-  const systemPackages = {
-    undici: '/usr/share/nodejs/undici/package.json',
-    '@fastify/busboy': '/usr/share/nodejs/@fastify/busboy/package.json'
-  };
-  for (const [name, file] of Object.entries(systemPackages)) {
-    const wanted = String(packageMeta.browserlessReleaseBuildDependencies?.[name] || '');
-    const actual = packageVersion(file);
-    if (!wanted || actual !== wanted) {
-      fail(`${name} build dependency mismatch: source=${wanted || 'missing'} installed=${actual}`);
-    }
-  }
-  return { lock, packageMeta };
+  return { lock };
 }
 
 async function buildRelease(options) {
@@ -243,7 +230,7 @@ async function buildRelease(options) {
       legalComments: 'eof',
       metafile: true,
       logLevel: 'warning',
-      nodePaths: [repositoryNodeModules, '/usr/share/nodejs'],
+      nodePaths: [repositoryNodeModules],
       external: ['better-sqlite3', 'bufferutil', 'utf-8-validate', './web-panel', './web-panel.js']
     };
     const metafiles = {};
@@ -322,7 +309,6 @@ async function buildRelease(options) {
       runtime: {
         node: process.version,
         nodeModulesAbi: process.versions.modules,
-        executableSha256: sha256File(process.execPath),
         platform: process.platform,
         arch: process.arch
       },
@@ -333,8 +319,8 @@ async function buildRelease(options) {
         esbuild: packageVersion(path.join(repositoryNodeModules, 'esbuild', 'package.json')),
         bundledDependencies: {
           ws: packageVersion(path.join(repositoryNodeModules, 'ws', 'package.json')),
-          undici: packageVersion('/usr/share/nodejs/undici/package.json'),
-          '@fastify/busboy': packageVersion('/usr/share/nodejs/@fastify/busboy/package.json')
+          undici: packageVersion(path.join(repositoryNodeModules, 'undici', 'package.json')),
+          '@fastify/busboy': packageVersion(path.join(repositoryNodeModules, '@fastify/busboy', 'package.json'))
         },
         nativeDependencies: {
           'better-sqlite3': packageVersion(path.join(repositoryNodeModules, 'better-sqlite3', 'package.json')),
