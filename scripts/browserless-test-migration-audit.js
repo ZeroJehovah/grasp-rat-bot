@@ -90,9 +90,10 @@ function extractTopLevelCases(source) {
   if (start < 0 || end < 0) throw new Error('cannot locate broad self-test case array');
   const lines = source.slice(start, end).split(/\r?\n/);
   const entries = [];
-  const pattern = /^\t* {6}name:\s*'([^']+)'/;
+  const legacyEntry = /^\t* {6}name:\s*'([^']+)'/;
+  const registeredCase = /^    (?:checkCase|valueCase|deferredCase)\('([^']+)'/;
   for (let index = 0; index < lines.length; index += 1) {
-    const match = lines[index].match(pattern);
+    const match = lines[index].match(registeredCase) || lines[index].match(legacyEntry);
     if (!match) continue;
     entries.push({ name: match[1], line: index, body: '' });
   }

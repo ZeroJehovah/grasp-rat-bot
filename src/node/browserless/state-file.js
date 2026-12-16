@@ -1864,17 +1864,6 @@ function compactSingleBlockerHold(value) {
   };
 }
 
-function compactSafetyFreshness(value) {
-  if (!value || typeof value !== 'object') return null;
-  return {
-    ok: value.ok === undefined ? null : Boolean(value.ok),
-    reason: compactString(value.reason, 120),
-    tick: compactNumber(value.tick),
-    latestKnownTick: compactNumber(value.latestKnownTick),
-    tickDelta: compactNumber(value.tickDelta)
-  };
-}
-
 function snapshotSafetyCandidate(value, owner = {}) {
   if (!value || typeof value !== 'object') return null;
   return {
@@ -3178,51 +3167,9 @@ function compactMapTrails(value) {
   };
 }
 
-function compactHighDropPlayers(value) {
-  if (!value || typeof value !== 'object') return null;
-  if (Array.isArray(value.p)) {
-    return {
-      day: compactString(value.day, 10),
-      updatedAt: value.updatedAt || '',
-      lastSnapshotAt: value.lastSnapshotAt || '',
-      lastGlobalSnapshotAt: value.lastGlobalSnapshotAt || '',
-      source: compactString(value.source, 32),
-      globalSource: compactString(value.globalSource, 32),
-      selfInitialExternalBalanceSnapshot: compactNumber(value.selfInitialExternalBalanceSnapshot),
-      selfExternalBalanceSnapshot: compactNumber(value.selfExternalBalanceSnapshot),
-      selfInitialExternalBalanceSnapshotTick: compactNumber(value.selfInitialExternalBalanceSnapshotTick),
-      selfExternalBalanceSnapshotTick: compactNumber(value.selfExternalBalanceSnapshotTick),
-      selfPreviousExternalBalanceSnapshotTick: compactNumber(value.selfPreviousExternalBalanceSnapshotTick),
-      selfBalanceIncomeCoins: compactNumber(value.selfBalanceIncomeCoins),
-      selfBalanceLastOutcome: compactString(value.selfBalanceLastOutcome, 32),
-      selfBalanceLastOutcomeReason: compactString(value.selfBalanceLastOutcomeReason, 64),
-      selfBalanceStaleObservationCount: compactNumber(value.selfBalanceStaleObservationCount),
-      selfBalanceDuplicateObservationCount: compactNumber(value.selfBalanceDuplicateObservationCount),
-      selfBalanceConflictObservationCount: compactNumber(value.selfBalanceConflictObservationCount),
-      balanceSnapshotTick: compactNumber(value.balanceSnapshotTick),
-      balanceSnapshotTickSource: compactString(value.balanceSnapshotTickSource, 32),
-      balanceSnapshotLastSeenAt: value.balanceSnapshotLastSeenAt || '',
-      balanceSnapshotTickEpoch: compactNumber(value.balanceSnapshotTickEpoch),
-      balanceSnapshotTickResetCeiling: compactNumber(value.balanceSnapshotTickResetCeiling),
-      balanceSnapshotTickResetCount: compactNumber(value.balanceSnapshotTickResetCount),
-      balanceSnapshotStaleCount: compactNumber(value.balanceSnapshotStaleCount),
-      balanceSnapshotDuplicateCount: compactNumber(value.balanceSnapshotDuplicateCount),
-      balanceSnapshotConflictCount: compactNumber(value.balanceSnapshotConflictCount),
-      balanceAccountingMigration: value.balanceAccountingMigration
-        ? {
-            fromSchemaVersion: compactNumber(value.balanceAccountingMigration.fromSchemaVersion),
-            toSchemaVersion: compactNumber(value.balanceAccountingMigration.toSchemaVersion),
-            previousIncomeRaw: compactNumber(value.balanceAccountingMigration.previousIncomeRaw),
-            calibratedIncomeRaw: compactNumber(value.balanceAccountingMigration.calibratedIncomeRaw),
-            reason: compactString(value.balanceAccountingMigration.reason, 64)
-          }
-        : null,
-      selfSessionBalance: compactHighDropSessionBalance(value.selfSessionBalance),
-      p: value.p.slice(0, 160).map(row => Array.isArray(row) ? row.slice(0, 8) : row)
-    };
-  }
-  const players = Array.isArray(value.players) ? value.players : [];
-  const rows = players.map(player => [
+function compactHighDropRows(players) {
+  if (!Array.isArray(players)) return [];
+  return players.map(player => [
     compactString(player?.name, 96),
     compactNumber(player?.initialDrop),
     compactNumber(player?.maxDrop),
@@ -3236,13 +3183,18 @@ function compactHighDropPlayers(value) {
   ]).filter(row => row[0] && row.slice(1, 5).every(item => item !== null))
     .filter(row => row.slice(1, 4).some(item => item >= HIGH_DROP_PANEL_THRESHOLD))
     .slice(0, 160);
+}
+
+function compactHighDropPlayers(value) {
+  if (!value || typeof value !== 'object') return null;
+  const projected = Array.isArray(value.p);
   return {
     day: compactString(value.day, 10),
     updatedAt: value.updatedAt || '',
     lastSnapshotAt: value.lastSnapshotAt || '',
     lastGlobalSnapshotAt: value.lastGlobalSnapshotAt || '',
-    source: compactString(value.lastSnapshotSource, 32),
-    globalSource: compactString(value.lastGlobalSnapshotSource, 32),
+    source: compactString(projected ? value.source : value.lastSnapshotSource, 32),
+    globalSource: compactString(projected ? value.globalSource : value.lastGlobalSnapshotSource, 32),
     selfInitialExternalBalanceSnapshot: compactNumber(value.selfInitialExternalBalanceSnapshot),
     selfExternalBalanceSnapshot: compactNumber(value.selfExternalBalanceSnapshot),
     selfInitialExternalBalanceSnapshotTick: compactNumber(value.selfInitialExternalBalanceSnapshotTick),
@@ -3273,7 +3225,9 @@ function compactHighDropPlayers(value) {
         }
       : null,
     selfSessionBalance: compactHighDropSessionBalance(value.selfSessionBalance),
-    p: rows
+    p: projected
+      ? value.p.slice(0, 160).map(row => Array.isArray(row) ? row.slice(0, 8) : row)
+      : compactHighDropRows(value.players)
   };
 }
 
@@ -3322,24 +3276,6 @@ function compactDynamicWhitelist(value) {
   return {
     updatedAt: value.updatedAt || '',
     p: players.map(player => compactString(player?.name, 96)).filter(Boolean).slice(0, 160)
-  };
-}
-
-function compactRun(run) {
-  if (!run || typeof run !== 'object') return null;
-  const canary = run.canary && typeof run.canary === 'object' ? run.canary : null;
-  const safetyReason = canary?.safety?.event?.reason || canary?.safety?.leaveFailure?.reason || '';
-  return {
-    ok: run.ok === undefined ? null : Boolean(run.ok),
-    mode: compactString(run.mode || run.controlMode, 48),
-    runId: compactString(run.runId || canary?.runId, 96),
-    startedAt: compactString(run.startedAt || canary?.startedAt, 48),
-    completedAt: compactString(run.completedAt || canary?.completedAt, 48),
-    reason: compactString(run.reason || safetyReason, 120),
-    error: compactString(run.error || canary?.error, 160),
-    frames: compactNumber(canary?.stats?.frameCount),
-    decisions: compactNumber(canary?.decisions?.evaluatedCount),
-    actions: compactNumber(canary?.actions?.sentCount)
   };
 }
 

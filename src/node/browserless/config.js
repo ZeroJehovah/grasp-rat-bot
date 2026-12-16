@@ -249,748 +249,173 @@ function applyCanaryProfile(config, profile) {
   return config;
 }
 
+const CONTROL_MODES = ['read-only', 'movement-only', 'non-combat-profit', 'profit-live', 'combat-dry-run', 'combat-live'];
+const MODE_FLAGS = new Map(CONTROL_MODES.map(mode => [`--${mode}`, mode]));
+
+// DEFAULTS is the environment option list. CLI exposure is opt-in, including
+// switches for which only the negative spelling is supported.
+function optionName(key) {
+  return key.replace(/^browserless/, '').replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/(\D)(\d+)/g, '$1-$2').toLowerCase();
+}
+
+const ENV_SUFFIX = {
+  readOnlyProbeMs: 'READONLY_PROBE_MS',
+  loginPointReloginShortcutEnabled: 'LOGIN_POINT_RELOGIN_SHORTCUT'
+};
+const ENV_OPTIONS = Object.keys(DEFAULTS).map(key => {
+  const suffix = ENV_SUFFIX[key] || optionName(key).replaceAll('-', '_').toUpperCase();
+  return [key, `GRASP_RAT_BROWSERLESS_${suffix}`];
+});
+
+const NUMBER_FLAGS = new Map([
+  'statusPort', 'logRetentionDays', 'readOnlyProbeMs', 'frameGapAlertMs',
+  'transportHealthWindowMs', 'transportHealthActiveWarmupMs', 'transportHealthActiveHoldMs',
+  'transportLatencyDecisionWindowMs', 'transportLatencyExitMs', 'transportLatencyExitSustainMs',
+  'transportFrameLossExitRate', 'transportFrameLossExitSustainMs', 'transportFrameLossMinimumExpectedTicks',
+  'targetWhitelistTimeoutMs', 'targetWhitelistMaxNames', 'decisionIntervalMs', 'loopDelayMs',
+  'loginIntervalMs', 'actionSettlementRecoveryMaxMs', 'dailyFirstLoginDelayMs',
+  'dailyResetExitLeadMs', 'dailyResetLoginDelayMs', 'loginPointSafetySuccessRequired',
+  'loginPointSafetyProbeIntervalMs', 'loginPointSingleBlockerBypassMs', 'snapshotEdgeIntervalMs',
+  'snapshotEdgeMaxWaitMs', 'snapshotEdgeMaxErrors', 'snapshotEdgeBackoffMs',
+  'staleSelfMs', 'staleSelfConfirmMs', 'noSelfGraceMs', 'staminaExhaustedBelowMs',
+  'movementCommandIntervalMs', 'movementTargetDeadZoneCm', 'movementSettlementFrames',
+  'movementSettlementStallMs', 'movementSettlementMinDistanceCm',
+  'browserlessCenterActivityRadiusCm', 'browserlessOutsideCenterIdleExitMs',
+  'browserlessProfitPursuitMaxMs', 'browserlessProfitPursuitSuppressMs', 'browserlessDangerousTargetCooldownMs',
+  'browserlessProfitPursuitMinDamageMs', 'browserlessProfitPursuitMinDamageHp',
+  'browserlessProfitPursuitSoftMovementStaminaMs', 'browserlessProfitPursuitHardNoDamageMs',
+  'browserlessProfitPursuitHardMovementStaminaMs', 'browserlessProfitPursuitPressureCycleMs',
+  'combatShootMinIntervalMs', 'combatControlIntervalMs', 'combatClosePressureMinRangeCm',
+  'combatClosePressureMaxRangeCm', 'combatFrameJitterMs', 'combatClosePressureHysteresisCm',
+  'combatClosePressureShootEveryMs', 'combatClosePressureMinSelfHp', 'combatClosePressureMaxHpGap',
+  'combatLootRaceMinDrop', 'combatLootRaceMaxKillHorizonMs', 'combatLootRaceCompetitorEtaMarginMs',
+  'combatLootRaceMinSelfHp', 'combatLootRaceMinOwnEtaMs', 'combatEfficiencyWindowMs',
+  'combatEfficiencyReferenceDamageHp', 'combatEfficiencyExpectedDamagePerShot',
+  'combatEfficiencyExpectedShotCadenceMs', 'combatEfficiencyMinimumWindowMs', 'combatEfficiencyCloseStepCm',
+  'combatEfficiencyMinimumDistanceCm', 'combatEfficiencyRequiredCloserRatio', 'combatEfficiencySampleGapCapMs',
+  'combatResponsePolicyShadowConfirmTicks', 'combatResponsePolicyShadowMinimumHoldMs',
+  'wsTraceMaxPayloadChars', 'sourceIpProbeTimeoutMs', 'loginPointX', 'loginPointY', 'loginPointHp',
+  'loginPointReloginShortcutMinCurrentDistanceCm', 'loginPointReloginShortcutMinGainCm',
+  'loginPointReloginShortcutMaxLoginDistanceRatio', 'loginPointReloginShortcutMinNetGainMs',
+  'loginPointReloginShortcutPlanSpeedCmPerS', 'loginPointReloginShortcutBaseOverheadMs',
+  'loginPointReloginShortcutSnapshotEdgeOverheadMs', 'loginPointReloginShortcutSourceIpProbeOverheadMs',
+  'loginPointReloginShortcutFreshMaxMs', 'loginPointReloginShortcutMaxPointDriftCm',
+  'loginPointReloginShortcutTargetMinDrop', 'loginPointReloginShortcutTargetMaxDriftCm',
+  'loginPointReloginShortcutMaxPerSession', 'loginPointReloginShortcutMaxPerDay',
+  'loginPointReloginShortcutCooldownMs', 'profitThresholdCoinsPer10Stamina', 'profitThresholdHourlyStaminaLimit',
+  'profitThresholdResetReserveMs', 'profitThresholdResetReserveStamina',
+  'recoveryPriorityLowHpApproachStaminaMilli', 'recoveryPriorityHighHpApproachStaminaMilli'
+].map(key => [`--${optionName(key)}`, key]));
+
+const SWITCHES = new Map([
+  ['--dry-run', ['dryRun', true]], ['--live', ['dryRun', false]], ['--once', ['once', true]],
+  ['--no-combat-robust-dodge', ['combatRobustDodgeEnabled', false]],
+  ['--no-combat-close-band-reserve', ['combatCloseBandReserveEnabled', false]],
+  ['--ws-trace-summary-only', ['wsTracePayload', false]], ['--self-test', ['selfTest', true]],
+  ['--help', ['help', true]], ['-h', ['help', true]]
+]);
+for (const key of [
+  'combatEnabled', 'snapshotEdgeEnabled', 'dynamicWhitelistProximitySafetyEnabled',
+  'dynamicWhitelistStaminaExemptionEnabled', 'preTargetIncomingDodgeEnabled',
+  'combatDistanceAwareDodgeEnabled', 'combatMovementStabilityEnabled', 'combatSafeLaneLatchEnabled',
+  'combatSafeRetreatInterceptEnabled', 'combatLootRacePositioningEnabled', 'combatEvasiveAimEnabled',
+  'combatEvasiveAimTriggerEnabled', 'combatEvasiveAimEarlyDetectionEnabled', 'wsTraceEnabled',
+  'loginPointReloginShortcutEnabled', 'dynamicProfitThresholdEnabled'
+]) {
+  const name = key === 'combatEnabled' || key === 'snapshotEdgeEnabled' ? key : key.replace(/Enabled$/, '');
+  SWITCHES.set(`--${optionName(name)}`, [key, true]);
+  SWITCHES.set(`--no-${optionName(name)}`, [key, false]);
+}
+
+function numericOption(key, raw, fallback) {
+  const value = numberEnv(raw, fallback);
+  switch (key) {
+    case 'loginIntervalMs': return Math.max(60000, value);
+    case 'actionSettlementRecoveryMaxMs': return Math.min(30000, Math.max(3000, value));
+    case 'dailyResetExitLeadMs':
+    case 'dailyResetLoginDelayMs': return Math.max(0, Math.min(600000, value));
+    case 'snapshotEdgeIntervalMs': return Math.max(MIN_SNAPSHOT_EDGE_INTERVAL_MS, value);
+    default: return value;
+  }
+}
+
+function environmentOption(key, env, variable) {
+  const fallback = DEFAULTS[key];
+  const raw = env[variable];
+  switch (key) {
+    case 'targetWhitelistUrl':
+    case 'targetWhitelistFile': return raw ?? fallback;
+    case 'sourceIps': return listEnv(raw, fallback);
+    case 'combatTrajectoryCoverageMode': return trajectoryCoverageMode(raw, fallback);
+    case 'wsTraceEnabled': return boolEnv(raw ?? env.GRASP_RAT_BROWSERLESS_WS_TRACE, fallback);
+    case 'playerDropPickupRadiusCm':
+    case 'invulnerableProfitApproachDistanceCm':
+      return numberEnv(env.GRASP_RAT_BROWSERLESS_PLAYER_DROP_PICKUP_RADIUS_CM,
+        numberEnv(env.GRASP_RAT_BROWSERLESS_INVULNERABLE_PROFIT_APPROACH_DISTANCE_CM, fallback));
+  }
+  if (typeof fallback === 'boolean') return boolEnv(raw, fallback);
+  // The three optional login point numbers have a null default.
+  if (typeof fallback === 'number' || fallback === null) return numericOption(key, raw, fallback);
+  return raw || fallback;
+}
+
 function parseBrowserlessRunnerArgs(argv = [], env = process.env) {
-  const config = {
-    ...DEFAULTS,
-    gameOrigin: env.GRASP_RAT_BROWSERLESS_GAME_ORIGIN || DEFAULTS.gameOrigin,
-    wsPath: env.GRASP_RAT_BROWSERLESS_WS_PATH || DEFAULTS.wsPath,
-    wsExtraQuery: env.GRASP_RAT_BROWSERLESS_WS_EXTRA_QUERY || DEFAULTS.wsExtraQuery,
-    snapshotPath: env.GRASP_RAT_BROWSERLESS_SNAPSHOT_PATH || DEFAULTS.snapshotPath,
-    targetWhitelistUrl: env.GRASP_RAT_BROWSERLESS_TARGET_WHITELIST_URL ?? DEFAULTS.targetWhitelistUrl,
-    targetWhitelistFile: env.GRASP_RAT_BROWSERLESS_TARGET_WHITELIST_FILE ?? DEFAULTS.targetWhitelistFile,
-    targetWhitelistTimeoutMs: numberEnv(env.GRASP_RAT_BROWSERLESS_TARGET_WHITELIST_TIMEOUT_MS, DEFAULTS.targetWhitelistTimeoutMs),
-    targetWhitelistMaxNames: numberEnv(env.GRASP_RAT_BROWSERLESS_TARGET_WHITELIST_MAX_NAMES, DEFAULTS.targetWhitelistMaxNames),
-    dataDir: env.GRASP_RAT_BROWSERLESS_DATA_DIR || DEFAULTS.dataDir,
-    logDir: env.GRASP_RAT_BROWSERLESS_LOG_DIR || DEFAULTS.logDir,
-    statusHost: env.GRASP_RAT_BROWSERLESS_STATUS_HOST || DEFAULTS.statusHost,
-    statusPort: numberEnv(env.GRASP_RAT_BROWSERLESS_STATUS_PORT, DEFAULTS.statusPort),
-    webToken: env.GRASP_RAT_BROWSERLESS_WEB_TOKEN || DEFAULTS.webToken,
-    readOnly: boolEnv(env.GRASP_RAT_BROWSERLESS_READ_ONLY, DEFAULTS.readOnly),
-    controlMode: env.GRASP_RAT_BROWSERLESS_CONTROL_MODE || DEFAULTS.controlMode,
-    canaryProfile: env.GRASP_RAT_BROWSERLESS_CANARY_PROFILE || DEFAULTS.canaryProfile,
-    dryRun: boolEnv(env.GRASP_RAT_BROWSERLESS_DRY_RUN, DEFAULTS.dryRun),
-    once: boolEnv(env.GRASP_RAT_BROWSERLESS_ONCE, DEFAULTS.once),
-    logRetentionDays: numberEnv(env.GRASP_RAT_BROWSERLESS_LOG_RETENTION_DAYS, DEFAULTS.logRetentionDays),
-    wsConnectTimeoutMs: numberEnv(env.GRASP_RAT_BROWSERLESS_WS_CONNECT_TIMEOUT_MS, DEFAULTS.wsConnectTimeoutMs),
-    readOnlyProbeMs: numberEnv(env.GRASP_RAT_BROWSERLESS_READONLY_PROBE_MS, DEFAULTS.readOnlyProbeMs),
-    frameGapAlertMs: numberEnv(env.GRASP_RAT_BROWSERLESS_FRAME_GAP_ALERT_MS, DEFAULTS.frameGapAlertMs),
-    transportHealthWindowMs: numberEnv(env.GRASP_RAT_BROWSERLESS_TRANSPORT_HEALTH_WINDOW_MS, DEFAULTS.transportHealthWindowMs),
-    transportHealthActiveWarmupMs: numberEnv(env.GRASP_RAT_BROWSERLESS_TRANSPORT_HEALTH_ACTIVE_WARMUP_MS, DEFAULTS.transportHealthActiveWarmupMs),
-    transportHealthActiveHoldMs: numberEnv(env.GRASP_RAT_BROWSERLESS_TRANSPORT_HEALTH_ACTIVE_HOLD_MS, DEFAULTS.transportHealthActiveHoldMs),
-    transportLatencyDecisionWindowMs: numberEnv(env.GRASP_RAT_BROWSERLESS_TRANSPORT_LATENCY_DECISION_WINDOW_MS, DEFAULTS.transportLatencyDecisionWindowMs),
-    transportLatencyExitMs: numberEnv(env.GRASP_RAT_BROWSERLESS_TRANSPORT_LATENCY_EXIT_MS, DEFAULTS.transportLatencyExitMs),
-    transportLatencyExitSustainMs: numberEnv(env.GRASP_RAT_BROWSERLESS_TRANSPORT_LATENCY_EXIT_SUSTAIN_MS, DEFAULTS.transportLatencyExitSustainMs),
-    transportFrameLossExitRate: numberEnv(env.GRASP_RAT_BROWSERLESS_TRANSPORT_FRAME_LOSS_EXIT_RATE, DEFAULTS.transportFrameLossExitRate),
-    transportFrameLossExitSustainMs: numberEnv(env.GRASP_RAT_BROWSERLESS_TRANSPORT_FRAME_LOSS_EXIT_SUSTAIN_MS, DEFAULTS.transportFrameLossExitSustainMs),
-    transportFrameLossMinimumExpectedTicks: numberEnv(env.GRASP_RAT_BROWSERLESS_TRANSPORT_FRAME_LOSS_MINIMUM_EXPECTED_TICKS, DEFAULTS.transportFrameLossMinimumExpectedTicks),
-    leaveRetryMax: numberEnv(env.GRASP_RAT_BROWSERLESS_LEAVE_RETRY_MAX, DEFAULTS.leaveRetryMax),
-    leaveRetryMs: numberEnv(env.GRASP_RAT_BROWSERLESS_LEAVE_RETRY_MS, DEFAULTS.leaveRetryMs),
-    leaveHedgeMs: numberEnv(env.GRASP_RAT_BROWSERLESS_LEAVE_HEDGE_MS, DEFAULTS.leaveHedgeMs),
-    leaveDangerHedgeMs: numberEnv(env.GRASP_RAT_BROWSERLESS_LEAVE_DANGER_HEDGE_MS, DEFAULTS.leaveDangerHedgeMs),
-    httpTimeoutMs: numberEnv(env.GRASP_RAT_BROWSERLESS_HTTP_TIMEOUT_MS, DEFAULTS.httpTimeoutMs),
-    sourceIpProbeTimeoutMs: numberEnv(env.GRASP_RAT_BROWSERLESS_SOURCE_IP_PROBE_TIMEOUT_MS, DEFAULTS.sourceIpProbeTimeoutMs),
-    decisionIntervalMs: numberEnv(env.GRASP_RAT_BROWSERLESS_DECISION_INTERVAL_MS, DEFAULTS.decisionIntervalMs),
-    loopDelayMs: numberEnv(env.GRASP_RAT_BROWSERLESS_LOOP_DELAY_MS, DEFAULTS.loopDelayMs),
-    loginIntervalMs: Math.max(60000, numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_INTERVAL_MS,
-      DEFAULTS.loginIntervalMs
-    )),
-    actionSettlementRecoveryMaxMs: Math.min(30000, Math.max(3000, numberEnv(
-      env.GRASP_RAT_BROWSERLESS_ACTION_SETTLEMENT_RECOVERY_MAX_MS,
-      DEFAULTS.actionSettlementRecoveryMaxMs
-    ))),
-    dailyFirstLoginDelayMs: numberEnv(env.GRASP_RAT_BROWSERLESS_DAILY_FIRST_LOGIN_DELAY_MS, DEFAULTS.dailyFirstLoginDelayMs),
-    dailyResetExitLeadMs: Math.max(0, Math.min(600000, numberEnv(
-      env.GRASP_RAT_BROWSERLESS_DAILY_RESET_EXIT_LEAD_MS,
-      DEFAULTS.dailyResetExitLeadMs
-    ))),
-    dailyResetLoginDelayMs: Math.max(0, Math.min(600000, numberEnv(
-      env.GRASP_RAT_BROWSERLESS_DAILY_RESET_LOGIN_DELAY_MS,
-      DEFAULTS.dailyResetLoginDelayMs
-    ))),
-    loginPointSafetySuccessRequired: numberEnv(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_SAFETY_SUCCESS_REQUIRED, DEFAULTS.loginPointSafetySuccessRequired),
-    loginPointSafetyProbeIntervalMs: numberEnv(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_SAFETY_PROBE_INTERVAL_MS, DEFAULTS.loginPointSafetyProbeIntervalMs),
-    loginPointSafetyLowHpThreshold: numberEnv(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_SAFETY_LOW_HP_THRESHOLD, DEFAULTS.loginPointSafetyLowHpThreshold),
-    loginPointSafetyLowHpBaseRadius: numberEnv(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_SAFETY_LOW_HP_BASE_RADIUS, DEFAULTS.loginPointSafetyLowHpBaseRadius),
-    loginPointSafetyLowHpRadiusIncrement: numberEnv(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_SAFETY_LOW_HP_RADIUS_INCREMENT, DEFAULTS.loginPointSafetyLowHpRadiusIncrement),
-    loginPointSingleBlockerBypassMs: numberEnv(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_SINGLE_BLOCKER_BYPASS_MS, DEFAULTS.loginPointSingleBlockerBypassMs),
-    snapshotEdgeEnabled: boolEnv(env.GRASP_RAT_BROWSERLESS_SNAPSHOT_EDGE_ENABLED, DEFAULTS.snapshotEdgeEnabled),
-    snapshotEdgeIntervalMs: Math.max(
-      MIN_SNAPSHOT_EDGE_INTERVAL_MS,
-      numberEnv(env.GRASP_RAT_BROWSERLESS_SNAPSHOT_EDGE_INTERVAL_MS, DEFAULTS.snapshotEdgeIntervalMs)
-    ),
-    snapshotEdgeMaxWaitMs: numberEnv(env.GRASP_RAT_BROWSERLESS_SNAPSHOT_EDGE_MAX_WAIT_MS, DEFAULTS.snapshotEdgeMaxWaitMs),
-    snapshotEdgeMaxErrors: numberEnv(env.GRASP_RAT_BROWSERLESS_SNAPSHOT_EDGE_MAX_ERRORS, DEFAULTS.snapshotEdgeMaxErrors),
-    snapshotEdgeBackoffMs: numberEnv(env.GRASP_RAT_BROWSERLESS_SNAPSHOT_EDGE_BACKOFF_MS, DEFAULTS.snapshotEdgeBackoffMs),
-    staleSelfMs: numberEnv(env.GRASP_RAT_BROWSERLESS_STALE_SELF_MS, DEFAULTS.staleSelfMs),
-    staleSelfConfirmMs: numberEnv(env.GRASP_RAT_BROWSERLESS_STALE_SELF_CONFIRM_MS, DEFAULTS.staleSelfConfirmMs),
-    noSelfGraceMs: numberEnv(env.GRASP_RAT_BROWSERLESS_NO_SELF_GRACE_MS, DEFAULTS.noSelfGraceMs),
-    staminaExhaustedBelowMs: numberEnv(env.GRASP_RAT_BROWSERLESS_STAMINA_EXHAUSTED_BELOW_MS, DEFAULTS.staminaExhaustedBelowMs),
-    movementCommandIntervalMs: numberEnv(env.GRASP_RAT_BROWSERLESS_MOVEMENT_COMMAND_INTERVAL_MS, DEFAULTS.movementCommandIntervalMs),
-    movementTargetDeadZoneCm: numberEnv(env.GRASP_RAT_BROWSERLESS_MOVEMENT_TARGET_DEAD_ZONE_CM, DEFAULTS.movementTargetDeadZoneCm),
-    movementSettlementFrames: numberEnv(env.GRASP_RAT_BROWSERLESS_MOVEMENT_SETTLEMENT_FRAMES, DEFAULTS.movementSettlementFrames),
-    movementSettlementStallMs: numberEnv(env.GRASP_RAT_BROWSERLESS_MOVEMENT_SETTLEMENT_STALL_MS, DEFAULTS.movementSettlementStallMs),
-    movementSettlementMinDistanceCm: numberEnv(env.GRASP_RAT_BROWSERLESS_MOVEMENT_SETTLEMENT_MIN_DISTANCE_CM, DEFAULTS.movementSettlementMinDistanceCm),
-    singleCoinBaitEnabled: boolEnv(env.GRASP_RAT_BROWSERLESS_SINGLE_COIN_BAIT_ENABLED, DEFAULTS.singleCoinBaitEnabled),
-    singleCoinBaitHoldRadiusCm: numberEnv(env.GRASP_RAT_BROWSERLESS_SINGLE_COIN_BAIT_HOLD_RADIUS_CM, DEFAULTS.singleCoinBaitHoldRadiusCm),
-    browserlessCenterActivityRadiusCm: numberEnv(env.GRASP_RAT_BROWSERLESS_CENTER_ACTIVITY_RADIUS_CM, DEFAULTS.browserlessCenterActivityRadiusCm),
-    browserlessOutsideCenterIdleExitMs: numberEnv(env.GRASP_RAT_BROWSERLESS_OUTSIDE_CENTER_IDLE_EXIT_MS, DEFAULTS.browserlessOutsideCenterIdleExitMs),
-    browserlessProfitPursuitMaxMs: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_PURSUIT_MAX_MS, DEFAULTS.browserlessProfitPursuitMaxMs),
-    browserlessProfitPursuitSuppressMs: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_PURSUIT_SUPPRESS_MS, DEFAULTS.browserlessProfitPursuitSuppressMs),
-    browserlessDangerousTargetCooldownMs: numberEnv(env.GRASP_RAT_BROWSERLESS_DANGEROUS_TARGET_COOLDOWN_MS, DEFAULTS.browserlessDangerousTargetCooldownMs),
-    browserlessProfitPursuitMinDamageMs: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_PURSUIT_MIN_DAMAGE_MS, DEFAULTS.browserlessProfitPursuitMinDamageMs),
-    browserlessProfitPursuitMinDamageHp: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_PURSUIT_MIN_DAMAGE_HP, DEFAULTS.browserlessProfitPursuitMinDamageHp),
-    browserlessProfitPursuitSoftMovementStaminaMs: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_PURSUIT_SOFT_MOVEMENT_STAMINA_MS, DEFAULTS.browserlessProfitPursuitSoftMovementStaminaMs),
-    browserlessProfitPursuitHardNoDamageMs: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_PURSUIT_HARD_NO_DAMAGE_MS, DEFAULTS.browserlessProfitPursuitHardNoDamageMs),
-    browserlessProfitPursuitHardMovementStaminaMs: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_PURSUIT_HARD_MOVEMENT_STAMINA_MS, DEFAULTS.browserlessProfitPursuitHardMovementStaminaMs),
-    browserlessProfitPursuitPressureCycleMs: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_PURSUIT_PRESSURE_CYCLE_MS, DEFAULTS.browserlessProfitPursuitPressureCycleMs),
-    combatEnabled: boolEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_ENABLED, DEFAULTS.combatEnabled),
-    dynamicWhitelistProximitySafetyEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_DYNAMIC_WHITELIST_PROXIMITY_SAFETY_ENABLED,
-      DEFAULTS.dynamicWhitelistProximitySafetyEnabled
-    ),
-    dynamicWhitelistStaminaExemptionEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_DYNAMIC_WHITELIST_STAMINA_EXEMPTION_ENABLED,
-      DEFAULTS.dynamicWhitelistStaminaExemptionEnabled
-    ),
-    dynamicWhitelistStaminaExemptionFullRatio: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_DYNAMIC_WHITELIST_STAMINA_EXEMPTION_FULL_RATIO,
-      DEFAULTS.dynamicWhitelistStaminaExemptionFullRatio
-    ),
-    preTargetIncomingDodgeEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_PRE_TARGET_INCOMING_DODGE_ENABLED,
-      DEFAULTS.preTargetIncomingDodgeEnabled
-    ),
-    combatRobustDodgeEnabled: boolEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_ROBUST_DODGE_ENABLED, DEFAULTS.combatRobustDodgeEnabled),
-    combatDistanceAwareDodgeEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_DISTANCE_AWARE_DODGE_ENABLED,
-      DEFAULTS.combatDistanceAwareDodgeEnabled
-    ),
-    combatCloseBandReserveEnabled: boolEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_CLOSE_BAND_RESERVE_ENABLED, DEFAULTS.combatCloseBandReserveEnabled),
-    combatMovementStabilityEnabled: boolEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_MOVEMENT_STABILITY_ENABLED, DEFAULTS.combatMovementStabilityEnabled),
-    combatSafeLaneLatchEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_SAFE_LANE_LATCH_ENABLED,
-      DEFAULTS.combatSafeLaneLatchEnabled
-    ),
-    combatSafeRetreatInterceptEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_SAFE_RETREAT_INTERCEPT_ENABLED,
-      DEFAULTS.combatSafeRetreatInterceptEnabled
-    ),
-    combatTargetSwitchUrgentReversalGuardEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_TARGET_SWITCH_URGENT_REVERSAL_GUARD_ENABLED,
-      DEFAULTS.combatTargetSwitchUrgentReversalGuardEnabled
-    ),
-    combatShootMinIntervalMs: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_SHOOT_MIN_INTERVAL_MS, DEFAULTS.combatShootMinIntervalMs),
-    combatControlIntervalMs: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_CONTROL_INTERVAL_MS, DEFAULTS.combatControlIntervalMs),
-    combatClosePressureMinRangeCm: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_CLOSE_PRESSURE_MIN_RANGE_CM, DEFAULTS.combatClosePressureMinRangeCm),
-    combatClosePressureMaxRangeCm: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_CLOSE_PRESSURE_MAX_RANGE_CM, DEFAULTS.combatClosePressureMaxRangeCm),
-    combatFrameJitterMs: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_FRAME_JITTER_MS, DEFAULTS.combatFrameJitterMs),
-    combatClosePressureHysteresisCm: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_CLOSE_PRESSURE_HYSTERESIS_CM, DEFAULTS.combatClosePressureHysteresisCm),
-    combatClosePressureShootEveryMs: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_CLOSE_PRESSURE_SHOOT_EVERY_MS, DEFAULTS.combatClosePressureShootEveryMs),
-    combatClosePressureMinSelfHp: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_CLOSE_PRESSURE_MIN_SELF_HP, DEFAULTS.combatClosePressureMinSelfHp),
-    combatClosePressureMaxHpGap: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_CLOSE_PRESSURE_MAX_HP_GAP, DEFAULTS.combatClosePressureMaxHpGap),
-    primaryFinishRaceWindowMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_PRIMARY_FINISH_RACE_WINDOW_MS,
-      DEFAULTS.primaryFinishRaceWindowMs
-    ),
-    primaryFinishRaceMaxShots: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_PRIMARY_FINISH_RACE_MAX_SHOTS,
-      DEFAULTS.primaryFinishRaceMaxShots
-    ),
-    primaryFinishRaceTargetHpMax: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_PRIMARY_FINISH_RACE_TARGET_HP_MAX,
-      DEFAULTS.primaryFinishRaceTargetHpMax
-    ),
-    incomingPressureEvidenceLeaseMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_INCOMING_PRESSURE_EVIDENCE_LEASE_MS,
-      DEFAULTS.incomingPressureEvidenceLeaseMs
-    ),
-    combatResidualDodgeContinuationMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_RESIDUAL_DODGE_CONTINUATION_MS,
-      DEFAULTS.combatResidualDodgeContinuationMs
-    ),
-    combatRewardFinishBackAwayHoldEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_REWARD_FINISH_BACK_AWAY_HOLD_ENABLED,
-      DEFAULTS.combatRewardFinishBackAwayHoldEnabled
-    ),
-    combatRewardFinishHoldMinSelfHp: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_REWARD_FINISH_HOLD_MIN_SELF_HP,
-      DEFAULTS.combatRewardFinishHoldMinSelfHp
-    ),
-    combatRealtimeTargetFreshMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_REALTIME_TARGET_FRESH_MS,
-      DEFAULTS.combatRealtimeTargetFreshMs
-    ),
-    combatDodgeOwnershipHoldMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_DODGE_OWNERSHIP_HOLD_MS,
-      DEFAULTS.combatDodgeOwnershipHoldMs
-    ),
-    combatCoverEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_COVER_ENABLED,
-      DEFAULTS.combatCoverEnabled
-    ),
-    combatCoverMarginCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_COVER_MARGIN_CM,
-      DEFAULTS.combatCoverMarginCm
-    ),
-    combatCoverPositionFreshMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_COVER_POSITION_FRESH_MS,
-      DEFAULTS.combatCoverPositionFreshMs
-    ),
-    combatCoverMaxPrimaryDistanceCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_COVER_MAX_PRIMARY_DISTANCE_CM,
-      DEFAULTS.combatCoverMaxPrimaryDistanceCm
-    ),
-    combatCoverHoldDistanceCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_COVER_HOLD_DISTANCE_CM,
-      DEFAULTS.combatCoverHoldDistanceCm
-    ),
-    combatCoverDirectionHoldMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_COVER_DIRECTION_HOLD_MS,
-      DEFAULTS.combatCoverDirectionHoldMs
-    ),
-    combatCoverPulseMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_COVER_PULSE_MS,
-      DEFAULTS.combatCoverPulseMs
-    ),
-    combatLootRacePositioningEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_LOOT_RACE_POSITIONING_ENABLED,
-      DEFAULTS.combatLootRacePositioningEnabled
-    ),
-    combatLootRaceMinDrop: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_LOOT_RACE_MIN_DROP,
-      DEFAULTS.combatLootRaceMinDrop
-    ),
-    combatLootRaceMaxKillHorizonMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_LOOT_RACE_MAX_KILL_HORIZON_MS,
-      DEFAULTS.combatLootRaceMaxKillHorizonMs
-    ),
-    combatLootRaceCompetitorEtaMarginMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_LOOT_RACE_COMPETITOR_ETA_MARGIN_MS,
-      DEFAULTS.combatLootRaceCompetitorEtaMarginMs
-    ),
-    combatLootRaceMinSelfHp: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_LOOT_RACE_MIN_SELF_HP,
-      DEFAULTS.combatLootRaceMinSelfHp
-    ),
-    combatLootRaceMinOwnEtaMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_LOOT_RACE_MIN_OWN_ETA_MS,
-      DEFAULTS.combatLootRaceMinOwnEtaMs
-    ),
-    combatEfficiencyWindowMs: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_EFFICIENCY_WINDOW_MS, DEFAULTS.combatEfficiencyWindowMs),
-    combatEfficiencyReferenceDamageHp: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_EFFICIENCY_REFERENCE_DAMAGE_HP, DEFAULTS.combatEfficiencyReferenceDamageHp),
-    combatEfficiencyExpectedDamagePerShot: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_EFFICIENCY_EXPECTED_DAMAGE_PER_SHOT, DEFAULTS.combatEfficiencyExpectedDamagePerShot),
-    combatEfficiencyExpectedShotCadenceMs: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_EFFICIENCY_EXPECTED_SHOT_CADENCE_MS, DEFAULTS.combatEfficiencyExpectedShotCadenceMs),
-    combatEfficiencyMinimumWindowMs: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_EFFICIENCY_MINIMUM_WINDOW_MS, DEFAULTS.combatEfficiencyMinimumWindowMs),
-    combatEfficiencyCloseStepCm: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_EFFICIENCY_CLOSE_STEP_CM, DEFAULTS.combatEfficiencyCloseStepCm),
-    combatEfficiencyMinimumDistanceCm: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_EFFICIENCY_MINIMUM_DISTANCE_CM, DEFAULTS.combatEfficiencyMinimumDistanceCm),
-    combatEfficiencyRequiredCloserRatio: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_EFFICIENCY_REQUIRED_CLOSER_RATIO, DEFAULTS.combatEfficiencyRequiredCloserRatio),
-    combatEfficiencySampleGapCapMs: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_EFFICIENCY_SAMPLE_GAP_CAP_MS, DEFAULTS.combatEfficiencySampleGapCapMs),
-    combatResponsePolicyShadowConfirmTicks: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_RESPONSE_POLICY_SHADOW_CONFIRM_TICKS, DEFAULTS.combatResponsePolicyShadowConfirmTicks),
-    combatResponsePolicyShadowMinimumHoldMs: numberEnv(env.GRASP_RAT_BROWSERLESS_COMBAT_RESPONSE_POLICY_SHADOW_MINIMUM_HOLD_MS, DEFAULTS.combatResponsePolicyShadowMinimumHoldMs),
-    combatTrajectoryCoverageMode: trajectoryCoverageMode(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_TRAJECTORY_COVERAGE_MODE,
-      DEFAULTS.combatTrajectoryCoverageMode
-    ),
-    combatEvasiveAimEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_EVASIVE_AIM_ENABLED,
-      DEFAULTS.combatEvasiveAimEnabled
-    ),
-    combatEvasiveAimTriggerEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_EVASIVE_AIM_TRIGGER_ENABLED,
-      DEFAULTS.combatEvasiveAimTriggerEnabled
-    ),
-    combatEvasiveAimEarlyDetectionEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_COMBAT_EVASIVE_AIM_EARLY_DETECTION_ENABLED,
-      DEFAULTS.combatEvasiveAimEarlyDetectionEnabled
-    ),
-    wsTraceEnabled: boolEnv(env.GRASP_RAT_BROWSERLESS_WS_TRACE_ENABLED ?? env.GRASP_RAT_BROWSERLESS_WS_TRACE, DEFAULTS.wsTraceEnabled),
-    wsTracePayload: boolEnv(env.GRASP_RAT_BROWSERLESS_WS_TRACE_PAYLOAD, DEFAULTS.wsTracePayload),
-    wsTraceMaxPayloadChars: numberEnv(env.GRASP_RAT_BROWSERLESS_WS_TRACE_MAX_PAYLOAD_CHARS, DEFAULTS.wsTraceMaxPayloadChars),
-    sourceIp: env.GRASP_RAT_BROWSERLESS_SOURCE_IP || DEFAULTS.sourceIp,
-    sourceIps: listEnv(env.GRASP_RAT_BROWSERLESS_SOURCE_IPS, DEFAULTS.sourceIps),
-    sourceIpInterface: env.GRASP_RAT_BROWSERLESS_SOURCE_IP_INTERFACE || DEFAULTS.sourceIpInterface,
-    userId: numberEnv(env.GRASP_RAT_BROWSERLESS_USER_ID, 0),
-    sessionToken: env.GRASP_RAT_BROWSERLESS_SESSION_TOKEN || '',
-    loginPointX: numberEnv(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_X, DEFAULTS.loginPointX),
-    loginPointY: numberEnv(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_Y, DEFAULTS.loginPointY),
-    loginPointHp: numberEnv(env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_HP, DEFAULTS.loginPointHp),
-    loginPointReloginShortcutEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT,
-      DEFAULTS.loginPointReloginShortcutEnabled
-    ),
-    loginPointReloginShortcutMinCurrentDistanceCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_MIN_CURRENT_DISTANCE_CM,
-      DEFAULTS.loginPointReloginShortcutMinCurrentDistanceCm
-    ),
-    loginPointReloginShortcutMinGainCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_MIN_GAIN_CM,
-      DEFAULTS.loginPointReloginShortcutMinGainCm
-    ),
-    loginPointReloginShortcutMaxLoginDistanceRatio: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_MAX_LOGIN_DISTANCE_RATIO,
-      DEFAULTS.loginPointReloginShortcutMaxLoginDistanceRatio
-    ),
-    loginPointReloginShortcutMinNetGainMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_MIN_NET_GAIN_MS,
-      DEFAULTS.loginPointReloginShortcutMinNetGainMs
-    ),
-    loginPointReloginShortcutPlanSpeedCmPerS: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_PLAN_SPEED_CM_PER_S,
-      DEFAULTS.loginPointReloginShortcutPlanSpeedCmPerS
-    ),
-    loginPointReloginShortcutBaseOverheadMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_BASE_OVERHEAD_MS,
-      DEFAULTS.loginPointReloginShortcutBaseOverheadMs
-    ),
-    loginPointReloginShortcutSnapshotEdgeOverheadMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_SNAPSHOT_EDGE_OVERHEAD_MS,
-      DEFAULTS.loginPointReloginShortcutSnapshotEdgeOverheadMs
-    ),
-    loginPointReloginShortcutSourceIpProbeOverheadMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_SOURCE_IP_PROBE_OVERHEAD_MS,
-      DEFAULTS.loginPointReloginShortcutSourceIpProbeOverheadMs
-    ),
-    loginPointReloginShortcutFreshMaxMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_FRESH_MAX_MS,
-      DEFAULTS.loginPointReloginShortcutFreshMaxMs
-    ),
-    loginPointReloginShortcutMaxPointDriftCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_MAX_POINT_DRIFT_CM,
-      DEFAULTS.loginPointReloginShortcutMaxPointDriftCm
-    ),
-    loginPointReloginShortcutTargetMinDrop: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_TARGET_MIN_DROP,
-      DEFAULTS.loginPointReloginShortcutTargetMinDrop
-    ),
-    loginPointReloginShortcutTargetMaxDriftCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_TARGET_MAX_DRIFT_CM,
-      DEFAULTS.loginPointReloginShortcutTargetMaxDriftCm
-    ),
-    loginPointReloginShortcutMaxPerSession: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_MAX_PER_SESSION,
-      DEFAULTS.loginPointReloginShortcutMaxPerSession
-    ),
-    loginPointReloginShortcutMaxPerDay: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_MAX_PER_DAY,
-      DEFAULTS.loginPointReloginShortcutMaxPerDay
-    ),
-    loginPointReloginShortcutCooldownMs: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT_COOLDOWN_MS,
-      DEFAULTS.loginPointReloginShortcutCooldownMs
-    ),
-    playerDropPickupRadiusCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_PLAYER_DROP_PICKUP_RADIUS_CM,
-      numberEnv(
-        env.GRASP_RAT_BROWSERLESS_INVULNERABLE_PROFIT_APPROACH_DISTANCE_CM,
-        DEFAULTS.playerDropPickupRadiusCm
-      )
-    ),
-    invulnerableProfitApproachDistanceCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_PLAYER_DROP_PICKUP_RADIUS_CM,
-      numberEnv(
-        env.GRASP_RAT_BROWSERLESS_INVULNERABLE_PROFIT_APPROACH_DISTANCE_CM,
-        DEFAULTS.invulnerableProfitApproachDistanceCm
-      )
-    ),
-    invulnerableProfitArrivalHysteresisCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_INVULNERABLE_PROFIT_ARRIVAL_HYSTERESIS_CM,
-      DEFAULTS.invulnerableProfitArrivalHysteresisCm
-    ),
-    invulnerableActiveProfitApproachDistanceCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_INVULNERABLE_ACTIVE_PROFIT_APPROACH_DISTANCE_CM,
-      DEFAULTS.invulnerableActiveProfitApproachDistanceCm
-    ),
-    invulnerableActiveProfitArrivalHysteresisCm: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_INVULNERABLE_ACTIVE_PROFIT_ARRIVAL_HYSTERESIS_CM,
-      DEFAULTS.invulnerableActiveProfitArrivalHysteresisCm
-    ),
-    invulnerableProfitWaitStaminaWeight: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_INVULNERABLE_PROFIT_WAIT_STAMINA_WEIGHT,
-      DEFAULTS.invulnerableProfitWaitStaminaWeight
-    ),
-    invulnerableProfitApproachSlackMs: numberEnv(env.GRASP_RAT_BROWSERLESS_INVULNERABLE_PROFIT_APPROACH_SLACK_MS, DEFAULTS.invulnerableProfitApproachSlackMs),
-    invulnerableProfitAxisSpeedCmPerSec: numberEnv(env.GRASP_RAT_BROWSERLESS_INVULNERABLE_PROFIT_AXIS_SPEED_CM_PER_SEC, DEFAULTS.invulnerableProfitAxisSpeedCmPerSec),
-    invulnerableProfitDiagonalSpeedCmPerSec: numberEnv(env.GRASP_RAT_BROWSERLESS_INVULNERABLE_PROFIT_DIAGONAL_SPEED_CM_PER_SEC, DEFAULTS.invulnerableProfitDiagonalSpeedCmPerSec),
-    invulnerableProfitRouteSegmentOverheadMs: numberEnv(env.GRASP_RAT_BROWSERLESS_INVULNERABLE_PROFIT_ROUTE_SEGMENT_OVERHEAD_MS, DEFAULTS.invulnerableProfitRouteSegmentOverheadMs),
-    afkAttackFireMaxRangeCm: numberEnv(env.GRASP_RAT_BROWSERLESS_AFK_ATTACK_FIRE_MAX_RANGE_CM, DEFAULTS.afkAttackFireMaxRangeCm),
-    afkAttackDynamicFireEnabled: boolEnv(env.GRASP_RAT_BROWSERLESS_AFK_ATTACK_DYNAMIC_FIRE_ENABLED, DEFAULTS.afkAttackDynamicFireEnabled),
-    afkAttackOwnDamageRateHpPerSec: numberEnv(env.GRASP_RAT_BROWSERLESS_AFK_ATTACK_OWN_DAMAGE_RATE_HP_PER_SEC, DEFAULTS.afkAttackOwnDamageRateHpPerSec),
-    afkAttackExternalDamageRateHpPerSec: numberEnv(env.GRASP_RAT_BROWSERLESS_AFK_ATTACK_EXTERNAL_DAMAGE_RATE_HP_PER_SEC, DEFAULTS.afkAttackExternalDamageRateHpPerSec),
-    afkAttackProjectileSpeedCmPerSec: numberEnv(env.GRASP_RAT_BROWSERLESS_AFK_ATTACK_PROJECTILE_SPEED_CM_PER_SEC, DEFAULTS.afkAttackProjectileSpeedCmPerSec),
-    afkAttackHpSafetyBuffer: numberEnv(env.GRASP_RAT_BROWSERLESS_AFK_ATTACK_HP_SAFETY_BUFFER, DEFAULTS.afkAttackHpSafetyBuffer),
-    dynamicProfitThresholdEnabled: boolEnv(env.GRASP_RAT_BROWSERLESS_DYNAMIC_PROFIT_THRESHOLD_ENABLED, DEFAULTS.dynamicProfitThresholdEnabled),
-    browserlessRemoteProfitTargetsEnabled: boolEnv(
-      env.GRASP_RAT_BROWSERLESS_REMOTE_PROFIT_TARGETS_ENABLED,
-      DEFAULTS.browserlessRemoteProfitTargetsEnabled
-    ),
-    profitThresholdCoinsPer10Stamina: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_THRESHOLD_COINS_PER_10_STAMINA, DEFAULTS.profitThresholdCoinsPer10Stamina),
-    profitThresholdHourlyStaminaLimit: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_THRESHOLD_HOURLY_STAMINA_LIMIT, DEFAULTS.profitThresholdHourlyStaminaLimit),
-    profitThresholdResetReserveMs: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_THRESHOLD_RESET_RESERVE_MS, DEFAULTS.profitThresholdResetReserveMs),
-    profitThresholdResetReserveStamina: numberEnv(env.GRASP_RAT_BROWSERLESS_PROFIT_THRESHOLD_RESET_RESERVE_STAMINA, DEFAULTS.profitThresholdResetReserveStamina),
-    recoveryPriorityLowHpApproachStaminaMilli: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_RECOVERY_PRIORITY_LOW_HP_APPROACH_STAMINA_MILLI,
-      DEFAULTS.recoveryPriorityLowHpApproachStaminaMilli
-    ),
-    recoveryPriorityHighHpApproachStaminaMilli: numberEnv(
-      env.GRASP_RAT_BROWSERLESS_RECOVERY_PRIORITY_HIGH_HP_APPROACH_STAMINA_MILLI,
-      DEFAULTS.recoveryPriorityHighHpApproachStaminaMilli
-    ),
-    selfTest: false,
-    help: false
-  };
+  const config = { ...DEFAULTS };
+  for (const [key, variable] of ENV_OPTIONS) config[key] = environmentOption(key, env, variable);
+  config.userId = numberEnv(env.GRASP_RAT_BROWSERLESS_USER_ID, 0);
+  config.sessionToken = env.GRASP_RAT_BROWSERLESS_SESSION_TOKEN || '';
+  config.selfTest = false;
+  config.help = false;
   applyCanaryProfile(config, config.canaryProfile);
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--read-only') {
-      config.readOnly = true;
-      config.controlMode = 'read-only';
-      config.canaryProfile = '';
-    } else if (arg === '--movement-only') {
-      config.controlMode = 'movement-only';
-      config.readOnly = false;
-      config.canaryProfile = '';
-    } else if (arg === '--non-combat-profit') {
-      config.controlMode = 'non-combat-profit';
-      config.readOnly = false;
-      config.canaryProfile = '';
-    } else if (arg === '--profit-live') {
-      config.controlMode = 'profit-live';
-      config.readOnly = false;
-      config.canaryProfile = '';
-    } else if (arg === '--combat-dry-run') {
-      config.controlMode = 'combat-dry-run';
-      config.readOnly = false;
-      config.canaryProfile = '';
-    } else if (arg === '--combat-live') {
-      config.controlMode = 'combat-live';
-      config.readOnly = false;
-      config.canaryProfile = '';
-    } else if (arg === '--combat-enabled') {
-      config.combatEnabled = true;
-    } else if (arg === '--no-combat-enabled') {
-      config.combatEnabled = false;
-    } else if (arg === '--dynamic-whitelist-proximity-safety') {
-      config.dynamicWhitelistProximitySafetyEnabled = true;
-    } else if (arg === '--no-dynamic-whitelist-proximity-safety') {
-      config.dynamicWhitelistProximitySafetyEnabled = false;
-    } else if (arg === '--dynamic-whitelist-stamina-exemption') {
-      config.dynamicWhitelistStaminaExemptionEnabled = true;
-    } else if (arg === '--no-dynamic-whitelist-stamina-exemption') {
-      config.dynamicWhitelistStaminaExemptionEnabled = false;
-    } else if (arg === '--pre-target-incoming-dodge') {
-      config.preTargetIncomingDodgeEnabled = true;
-    } else if (arg === '--no-pre-target-incoming-dodge') {
-      config.preTargetIncomingDodgeEnabled = false;
-    } else if (arg === '--control-mode') {
-      config.controlMode = argv[++i] || config.controlMode;
+    if (MODE_FLAGS.has(arg) || arg === '--control-mode') {
+      config.controlMode = MODE_FLAGS.get(arg) || argv[++i] || config.controlMode;
       config.readOnly = config.controlMode === 'read-only';
       config.canaryProfile = '';
     } else if (arg === '--canary-profile') {
       applyCanaryProfile(config, argv[++i] || '');
-    } else if (arg === '--dry-run') {
-      config.dryRun = true;
-    } else if (arg === '--live') {
-      config.dryRun = false;
-    } else if (arg === '--once') {
-      config.once = true;
+    } else if (SWITCHES.has(arg)) {
+      const [key, value] = SWITCHES.get(arg);
+      config[key] = value;
+    } else if (NUMBER_FLAGS.has(arg)) {
+      const key = NUMBER_FLAGS.get(arg);
+      config[key] = numericOption(key, argv[++i], config[key]);
     } else if (arg === '--data-dir') {
       config.dataDir = argv[++i] || config.dataDir;
     } else if (arg === '--log-dir') {
       config.logDir = argv[++i] || config.logDir;
     } else if (arg === '--status-host') {
       config.statusHost = argv[++i] || config.statusHost;
-    } else if (arg === '--status-port') {
-      config.statusPort = numberEnv(argv[++i], config.statusPort);
     } else if (arg === '--web-token') {
       config.webToken = argv[++i] || '';
     } else if (arg === '--user-id') {
       config.userId = numberEnv(argv[++i], 0);
     } else if (arg === '--session-token') {
       config.sessionToken = argv[++i] || '';
-    } else if (arg === '--log-retention-days') {
-      config.logRetentionDays = numberEnv(argv[++i], config.logRetentionDays);
-    } else if (arg === '--read-only-probe-ms') {
-      config.readOnlyProbeMs = numberEnv(argv[++i], config.readOnlyProbeMs);
-    } else if (arg === '--frame-gap-alert-ms') {
-      config.frameGapAlertMs = numberEnv(argv[++i], config.frameGapAlertMs);
-    } else if (arg === '--transport-health-window-ms') {
-      config.transportHealthWindowMs = numberEnv(argv[++i], config.transportHealthWindowMs);
-    } else if (arg === '--transport-health-active-warmup-ms') {
-      config.transportHealthActiveWarmupMs = numberEnv(argv[++i], config.transportHealthActiveWarmupMs);
-    } else if (arg === '--transport-health-active-hold-ms') {
-      config.transportHealthActiveHoldMs = numberEnv(argv[++i], config.transportHealthActiveHoldMs);
-    } else if (arg === '--transport-latency-decision-window-ms') {
-      config.transportLatencyDecisionWindowMs = numberEnv(argv[++i], config.transportLatencyDecisionWindowMs);
-    } else if (arg === '--transport-latency-exit-ms') {
-      config.transportLatencyExitMs = numberEnv(argv[++i], config.transportLatencyExitMs);
-    } else if (arg === '--transport-latency-exit-sustain-ms') {
-      config.transportLatencyExitSustainMs = numberEnv(argv[++i], config.transportLatencyExitSustainMs);
-    } else if (arg === '--transport-frame-loss-exit-rate') {
-      config.transportFrameLossExitRate = numberEnv(argv[++i], config.transportFrameLossExitRate);
-    } else if (arg === '--transport-frame-loss-exit-sustain-ms') {
-      config.transportFrameLossExitSustainMs = numberEnv(argv[++i], config.transportFrameLossExitSustainMs);
-    } else if (arg === '--transport-frame-loss-minimum-expected-ticks') {
-      config.transportFrameLossMinimumExpectedTicks = numberEnv(argv[++i], config.transportFrameLossMinimumExpectedTicks);
     } else if (arg === '--snapshot-path') {
       config.snapshotPath = argv[++i] || config.snapshotPath;
     } else if (arg === '--target-whitelist-url') {
       config.targetWhitelistUrl = argv[++i] ?? '';
     } else if (arg === '--target-whitelist-file') {
       config.targetWhitelistFile = argv[++i] ?? '';
-    } else if (arg === '--target-whitelist-timeout-ms') {
-      config.targetWhitelistTimeoutMs = numberEnv(argv[++i], config.targetWhitelistTimeoutMs);
-    } else if (arg === '--target-whitelist-max-names') {
-      config.targetWhitelistMaxNames = numberEnv(argv[++i], config.targetWhitelistMaxNames);
-    } else if (arg === '--decision-interval-ms') {
-      config.decisionIntervalMs = numberEnv(argv[++i], config.decisionIntervalMs);
-    } else if (arg === '--loop-delay-ms') {
-      config.loopDelayMs = numberEnv(argv[++i], config.loopDelayMs);
-    } else if (arg === '--login-interval-ms') {
-      config.loginIntervalMs = Math.max(60000, numberEnv(argv[++i], config.loginIntervalMs));
-    } else if (arg === '--action-settlement-recovery-max-ms') {
-      config.actionSettlementRecoveryMaxMs = Math.min(30000, Math.max(3000, numberEnv(
-        argv[++i], config.actionSettlementRecoveryMaxMs
-      )));
-    } else if (arg === '--daily-first-login-delay-ms') {
-      config.dailyFirstLoginDelayMs = numberEnv(argv[++i], config.dailyFirstLoginDelayMs);
-    } else if (arg === '--daily-reset-exit-lead-ms') {
-      config.dailyResetExitLeadMs = Math.max(0, Math.min(600000, numberEnv(argv[++i], config.dailyResetExitLeadMs)));
-    } else if (arg === '--daily-reset-login-delay-ms') {
-      config.dailyResetLoginDelayMs = Math.max(0, Math.min(600000, numberEnv(argv[++i], config.dailyResetLoginDelayMs)));
-    } else if (arg === '--login-point-safety-success-required') {
-      config.loginPointSafetySuccessRequired = numberEnv(argv[++i], config.loginPointSafetySuccessRequired);
-    } else if (arg === '--login-point-safety-probe-interval-ms') {
-      config.loginPointSafetyProbeIntervalMs = numberEnv(argv[++i], config.loginPointSafetyProbeIntervalMs);
-    } else if (arg === '--login-point-single-blocker-bypass-ms') {
-      config.loginPointSingleBlockerBypassMs = numberEnv(argv[++i], config.loginPointSingleBlockerBypassMs);
-    } else if (arg === '--snapshot-edge-enabled') {
-      config.snapshotEdgeEnabled = true;
-    } else if (arg === '--no-snapshot-edge-enabled') {
-      config.snapshotEdgeEnabled = false;
-    } else if (arg === '--snapshot-edge-interval-ms') {
-      config.snapshotEdgeIntervalMs = Math.max(
-        MIN_SNAPSHOT_EDGE_INTERVAL_MS,
-        numberEnv(argv[++i], config.snapshotEdgeIntervalMs)
-      );
-    } else if (arg === '--snapshot-edge-max-wait-ms') {
-      config.snapshotEdgeMaxWaitMs = numberEnv(argv[++i], config.snapshotEdgeMaxWaitMs);
-    } else if (arg === '--snapshot-edge-max-errors') {
-      config.snapshotEdgeMaxErrors = numberEnv(argv[++i], config.snapshotEdgeMaxErrors);
-    } else if (arg === '--snapshot-edge-backoff-ms') {
-      config.snapshotEdgeBackoffMs = numberEnv(argv[++i], config.snapshotEdgeBackoffMs);
-    } else if (arg === '--stale-self-ms') {
-      config.staleSelfMs = numberEnv(argv[++i], config.staleSelfMs);
-    } else if (arg === '--stale-self-confirm-ms') {
-      config.staleSelfConfirmMs = numberEnv(argv[++i], config.staleSelfConfirmMs);
-    } else if (arg === '--no-self-grace-ms') {
-      config.noSelfGraceMs = numberEnv(argv[++i], config.noSelfGraceMs);
-    } else if (arg === '--stamina-exhausted-below-ms') {
-      config.staminaExhaustedBelowMs = numberEnv(argv[++i], config.staminaExhaustedBelowMs);
-    } else if (arg === '--movement-command-interval-ms') {
-      config.movementCommandIntervalMs = numberEnv(argv[++i], config.movementCommandIntervalMs);
-    } else if (arg === '--movement-target-dead-zone-cm') {
-      config.movementTargetDeadZoneCm = numberEnv(argv[++i], config.movementTargetDeadZoneCm);
-    } else if (arg === '--movement-settlement-frames') {
-      config.movementSettlementFrames = numberEnv(argv[++i], config.movementSettlementFrames);
-    } else if (arg === '--movement-settlement-stall-ms') {
-      config.movementSettlementStallMs = numberEnv(argv[++i], config.movementSettlementStallMs);
-    } else if (arg === '--movement-settlement-min-distance-cm') {
-      config.movementSettlementMinDistanceCm = numberEnv(argv[++i], config.movementSettlementMinDistanceCm);
-    } else if (arg === '--center-activity-radius-cm') {
-      config.browserlessCenterActivityRadiusCm = numberEnv(argv[++i], config.browserlessCenterActivityRadiusCm);
-    } else if (arg === '--outside-center-idle-exit-ms') {
-      config.browserlessOutsideCenterIdleExitMs = numberEnv(argv[++i], config.browserlessOutsideCenterIdleExitMs);
-    } else if (arg === '--profit-pursuit-max-ms') {
-      config.browserlessProfitPursuitMaxMs = numberEnv(argv[++i], config.browserlessProfitPursuitMaxMs);
-    } else if (arg === '--profit-pursuit-suppress-ms') {
-      config.browserlessProfitPursuitSuppressMs = numberEnv(argv[++i], config.browserlessProfitPursuitSuppressMs);
-    } else if (arg === '--dangerous-target-cooldown-ms') {
-      config.browserlessDangerousTargetCooldownMs = numberEnv(argv[++i], config.browserlessDangerousTargetCooldownMs);
-    } else if (arg === '--profit-pursuit-min-damage-ms') {
-      config.browserlessProfitPursuitMinDamageMs = numberEnv(argv[++i], config.browserlessProfitPursuitMinDamageMs);
-    } else if (arg === '--profit-pursuit-min-damage-hp') {
-      config.browserlessProfitPursuitMinDamageHp = numberEnv(argv[++i], config.browserlessProfitPursuitMinDamageHp);
-    } else if (arg === '--profit-pursuit-soft-movement-stamina-ms') {
-      config.browserlessProfitPursuitSoftMovementStaminaMs = numberEnv(argv[++i], config.browserlessProfitPursuitSoftMovementStaminaMs);
-    } else if (arg === '--profit-pursuit-hard-no-damage-ms') {
-      config.browserlessProfitPursuitHardNoDamageMs = numberEnv(argv[++i], config.browserlessProfitPursuitHardNoDamageMs);
-    } else if (arg === '--profit-pursuit-hard-movement-stamina-ms') {
-      config.browserlessProfitPursuitHardMovementStaminaMs = numberEnv(argv[++i], config.browserlessProfitPursuitHardMovementStaminaMs);
-    } else if (arg === '--profit-pursuit-pressure-cycle-ms') {
-      config.browserlessProfitPursuitPressureCycleMs = numberEnv(argv[++i], config.browserlessProfitPursuitPressureCycleMs);
-    } else if (arg === '--combat-shoot-min-interval-ms') {
-      config.combatShootMinIntervalMs = numberEnv(argv[++i], config.combatShootMinIntervalMs);
-    } else if (arg === '--no-combat-robust-dodge') {
-      config.combatRobustDodgeEnabled = false;
-    } else if (arg === '--combat-distance-aware-dodge') {
-      config.combatDistanceAwareDodgeEnabled = true;
-    } else if (arg === '--no-combat-distance-aware-dodge') {
-      config.combatDistanceAwareDodgeEnabled = false;
-    } else if (arg === '--no-combat-close-band-reserve') {
-      config.combatCloseBandReserveEnabled = false;
-    } else if (arg === '--combat-movement-stability') {
-      config.combatMovementStabilityEnabled = true;
-    } else if (arg === '--no-combat-movement-stability') {
-      config.combatMovementStabilityEnabled = false;
-    } else if (arg === '--combat-safe-lane-latch') {
-      config.combatSafeLaneLatchEnabled = true;
-    } else if (arg === '--no-combat-safe-lane-latch') {
-      config.combatSafeLaneLatchEnabled = false;
-    } else if (arg === '--combat-safe-retreat-intercept') {
-      config.combatSafeRetreatInterceptEnabled = true;
-    } else if (arg === '--no-combat-safe-retreat-intercept') {
-      config.combatSafeRetreatInterceptEnabled = false;
-    } else if (arg === '--combat-control-interval-ms') {
-      config.combatControlIntervalMs = numberEnv(argv[++i], config.combatControlIntervalMs);
-    } else if (arg === '--combat-close-pressure-min-range-cm') {
-      config.combatClosePressureMinRangeCm = numberEnv(argv[++i], config.combatClosePressureMinRangeCm);
-    } else if (arg === '--combat-close-pressure-max-range-cm') {
-      config.combatClosePressureMaxRangeCm = numberEnv(argv[++i], config.combatClosePressureMaxRangeCm);
-    } else if (arg === '--combat-frame-jitter-ms') {
-      config.combatFrameJitterMs = numberEnv(argv[++i], config.combatFrameJitterMs);
-    } else if (arg === '--combat-close-pressure-hysteresis-cm') {
-      config.combatClosePressureHysteresisCm = numberEnv(argv[++i], config.combatClosePressureHysteresisCm);
-    } else if (arg === '--combat-close-pressure-shoot-every-ms') {
-      config.combatClosePressureShootEveryMs = numberEnv(argv[++i], config.combatClosePressureShootEveryMs);
     } else if (arg === '--combat-close-pressure-reserve-ms') {
       // Retired CLI accepted for compatibility; no runtime authority.
       i += 1;
-    } else if (arg === '--combat-close-pressure-min-self-hp') {
-      config.combatClosePressureMinSelfHp = numberEnv(argv[++i], config.combatClosePressureMinSelfHp);
-    } else if (arg === '--combat-close-pressure-max-hp-gap') {
-      config.combatClosePressureMaxHpGap = numberEnv(argv[++i], config.combatClosePressureMaxHpGap);
-    } else if (arg === '--combat-loot-race-positioning') {
-      config.combatLootRacePositioningEnabled = true;
-    } else if (arg === '--no-combat-loot-race-positioning') {
-      config.combatLootRacePositioningEnabled = false;
-    } else if (arg === '--combat-loot-race-min-drop') {
-      config.combatLootRaceMinDrop = numberEnv(argv[++i], config.combatLootRaceMinDrop);
-    } else if (arg === '--combat-loot-race-max-kill-horizon-ms') {
-      config.combatLootRaceMaxKillHorizonMs = numberEnv(argv[++i], config.combatLootRaceMaxKillHorizonMs);
-    } else if (arg === '--combat-loot-race-competitor-eta-margin-ms') {
-      config.combatLootRaceCompetitorEtaMarginMs = numberEnv(argv[++i], config.combatLootRaceCompetitorEtaMarginMs);
-    } else if (arg === '--combat-loot-race-min-self-hp') {
-      config.combatLootRaceMinSelfHp = numberEnv(argv[++i], config.combatLootRaceMinSelfHp);
-    } else if (arg === '--combat-loot-race-min-own-eta-ms') {
-      config.combatLootRaceMinOwnEtaMs = numberEnv(argv[++i], config.combatLootRaceMinOwnEtaMs);
-    } else if (arg === '--combat-efficiency-window-ms') {
-      config.combatEfficiencyWindowMs = numberEnv(argv[++i], config.combatEfficiencyWindowMs);
-    } else if (arg === '--combat-efficiency-reference-damage-hp') {
-      config.combatEfficiencyReferenceDamageHp = numberEnv(argv[++i], config.combatEfficiencyReferenceDamageHp);
-    } else if (arg === '--combat-efficiency-expected-damage-per-shot') {
-      config.combatEfficiencyExpectedDamagePerShot = numberEnv(argv[++i], config.combatEfficiencyExpectedDamagePerShot);
-    } else if (arg === '--combat-efficiency-expected-shot-cadence-ms') {
-      config.combatEfficiencyExpectedShotCadenceMs = numberEnv(argv[++i], config.combatEfficiencyExpectedShotCadenceMs);
-    } else if (arg === '--combat-efficiency-minimum-window-ms') {
-      config.combatEfficiencyMinimumWindowMs = numberEnv(argv[++i], config.combatEfficiencyMinimumWindowMs);
-    } else if (arg === '--combat-efficiency-close-step-cm') {
-      config.combatEfficiencyCloseStepCm = numberEnv(argv[++i], config.combatEfficiencyCloseStepCm);
-    } else if (arg === '--combat-efficiency-minimum-distance-cm') {
-      config.combatEfficiencyMinimumDistanceCm = numberEnv(argv[++i], config.combatEfficiencyMinimumDistanceCm);
-    } else if (arg === '--combat-efficiency-required-closer-ratio') {
-      config.combatEfficiencyRequiredCloserRatio = numberEnv(argv[++i], config.combatEfficiencyRequiredCloserRatio);
-    } else if (arg === '--combat-efficiency-sample-gap-cap-ms') {
-      config.combatEfficiencySampleGapCapMs = numberEnv(argv[++i], config.combatEfficiencySampleGapCapMs);
-    } else if (arg === '--combat-response-policy-shadow-confirm-ticks') {
-      config.combatResponsePolicyShadowConfirmTicks = numberEnv(argv[++i], config.combatResponsePolicyShadowConfirmTicks);
-    } else if (arg === '--combat-response-policy-shadow-minimum-hold-ms') {
-      config.combatResponsePolicyShadowMinimumHoldMs = numberEnv(argv[++i], config.combatResponsePolicyShadowMinimumHoldMs);
     } else if (arg === '--combat-trajectory-coverage-mode') {
       config.combatTrajectoryCoverageMode = trajectoryCoverageMode(argv[++i], config.combatTrajectoryCoverageMode);
-    } else if (arg === '--combat-evasive-aim') {
-      config.combatEvasiveAimEnabled = true;
-    } else if (arg === '--no-combat-evasive-aim') {
-      config.combatEvasiveAimEnabled = false;
-    } else if (arg === '--combat-evasive-aim-trigger') {
-      config.combatEvasiveAimTriggerEnabled = true;
-    } else if (arg === '--no-combat-evasive-aim-trigger') {
-      config.combatEvasiveAimTriggerEnabled = false;
-    } else if (arg === '--combat-evasive-aim-early-detection') {
-      config.combatEvasiveAimEarlyDetectionEnabled = true;
-    } else if (arg === '--no-combat-evasive-aim-early-detection') {
-      config.combatEvasiveAimEarlyDetectionEnabled = false;
-    } else if (arg === '--ws-trace') {
-      config.wsTraceEnabled = true;
-    } else if (arg === '--no-ws-trace') {
-      config.wsTraceEnabled = false;
-    } else if (arg === '--ws-trace-summary-only') {
-      config.wsTracePayload = false;
-    } else if (arg === '--ws-trace-max-payload-chars') {
-      config.wsTraceMaxPayloadChars = numberEnv(argv[++i], config.wsTraceMaxPayloadChars);
     } else if (arg === '--source-ip') {
       config.sourceIp = argv[++i] || '';
     } else if (arg === '--source-ips') {
       config.sourceIps = listEnv(argv[++i] || '', []);
     } else if (arg === '--source-ip-interface') {
       config.sourceIpInterface = String(argv[++i] || config.sourceIpInterface).trim() || config.sourceIpInterface;
-    } else if (arg === '--source-ip-probe-timeout-ms') {
-      config.sourceIpProbeTimeoutMs = numberEnv(argv[++i], config.sourceIpProbeTimeoutMs);
-    } else if (arg === '--login-point-x') {
-      config.loginPointX = numberEnv(argv[++i], config.loginPointX);
-    } else if (arg === '--login-point-y') {
-      config.loginPointY = numberEnv(argv[++i], config.loginPointY);
-    } else if (arg === '--login-point-hp') {
-      config.loginPointHp = numberEnv(argv[++i], config.loginPointHp);
-    } else if (arg === '--login-point-relogin-shortcut') {
-      config.loginPointReloginShortcutEnabled = true;
-    } else if (arg === '--no-login-point-relogin-shortcut') {
-      config.loginPointReloginShortcutEnabled = false;
-    } else if (arg === '--login-point-relogin-shortcut-min-current-distance-cm') {
-      config.loginPointReloginShortcutMinCurrentDistanceCm = numberEnv(argv[++i], config.loginPointReloginShortcutMinCurrentDistanceCm);
-    } else if (arg === '--login-point-relogin-shortcut-min-gain-cm') {
-      config.loginPointReloginShortcutMinGainCm = numberEnv(argv[++i], config.loginPointReloginShortcutMinGainCm);
-    } else if (arg === '--login-point-relogin-shortcut-max-login-distance-ratio') {
-      config.loginPointReloginShortcutMaxLoginDistanceRatio = numberEnv(argv[++i], config.loginPointReloginShortcutMaxLoginDistanceRatio);
-    } else if (arg === '--login-point-relogin-shortcut-min-net-gain-ms') {
-      config.loginPointReloginShortcutMinNetGainMs = numberEnv(argv[++i], config.loginPointReloginShortcutMinNetGainMs);
-    } else if (arg === '--login-point-relogin-shortcut-plan-speed-cm-per-s') {
-      config.loginPointReloginShortcutPlanSpeedCmPerS = numberEnv(argv[++i], config.loginPointReloginShortcutPlanSpeedCmPerS);
-    } else if (arg === '--login-point-relogin-shortcut-base-overhead-ms') {
-      config.loginPointReloginShortcutBaseOverheadMs = numberEnv(argv[++i], config.loginPointReloginShortcutBaseOverheadMs);
-    } else if (arg === '--login-point-relogin-shortcut-snapshot-edge-overhead-ms') {
-      config.loginPointReloginShortcutSnapshotEdgeOverheadMs = numberEnv(argv[++i], config.loginPointReloginShortcutSnapshotEdgeOverheadMs);
-    } else if (arg === '--login-point-relogin-shortcut-source-ip-probe-overhead-ms') {
-      config.loginPointReloginShortcutSourceIpProbeOverheadMs = numberEnv(argv[++i], config.loginPointReloginShortcutSourceIpProbeOverheadMs);
-    } else if (arg === '--login-point-relogin-shortcut-fresh-max-ms') {
-      config.loginPointReloginShortcutFreshMaxMs = numberEnv(argv[++i], config.loginPointReloginShortcutFreshMaxMs);
-    } else if (arg === '--login-point-relogin-shortcut-max-point-drift-cm') {
-      config.loginPointReloginShortcutMaxPointDriftCm = numberEnv(argv[++i], config.loginPointReloginShortcutMaxPointDriftCm);
-    } else if (arg === '--login-point-relogin-shortcut-target-min-drop') {
-      config.loginPointReloginShortcutTargetMinDrop = numberEnv(argv[++i], config.loginPointReloginShortcutTargetMinDrop);
-    } else if (arg === '--login-point-relogin-shortcut-target-max-drift-cm') {
-      config.loginPointReloginShortcutTargetMaxDriftCm = numberEnv(argv[++i], config.loginPointReloginShortcutTargetMaxDriftCm);
-    } else if (arg === '--login-point-relogin-shortcut-max-per-session') {
-      config.loginPointReloginShortcutMaxPerSession = numberEnv(argv[++i], config.loginPointReloginShortcutMaxPerSession);
-    } else if (arg === '--login-point-relogin-shortcut-max-per-day') {
-      config.loginPointReloginShortcutMaxPerDay = numberEnv(argv[++i], config.loginPointReloginShortcutMaxPerDay);
-    } else if (arg === '--login-point-relogin-shortcut-cooldown-ms') {
-      config.loginPointReloginShortcutCooldownMs = numberEnv(argv[++i], config.loginPointReloginShortcutCooldownMs);
-    } else if (arg === '--dynamic-profit-threshold') {
-      config.dynamicProfitThresholdEnabled = true;
-    } else if (arg === '--no-dynamic-profit-threshold') {
-      config.dynamicProfitThresholdEnabled = false;
-    } else if (arg === '--profit-threshold-coins-per-10-stamina') {
-      config.profitThresholdCoinsPer10Stamina = numberEnv(argv[++i], config.profitThresholdCoinsPer10Stamina);
-    } else if (arg === '--profit-threshold-hourly-stamina-limit') {
-      config.profitThresholdHourlyStaminaLimit = numberEnv(argv[++i], config.profitThresholdHourlyStaminaLimit);
-    } else if (arg === '--profit-threshold-reset-reserve-ms') {
-      config.profitThresholdResetReserveMs = numberEnv(argv[++i], config.profitThresholdResetReserveMs);
-    } else if (arg === '--profit-threshold-reset-reserve-stamina') {
-      config.profitThresholdResetReserveStamina = numberEnv(argv[++i], config.profitThresholdResetReserveStamina);
-    } else if (arg === '--recovery-priority-low-hp-approach-stamina-milli') {
-      config.recoveryPriorityLowHpApproachStaminaMilli = numberEnv(argv[++i], config.recoveryPriorityLowHpApproachStaminaMilli);
-    } else if (arg === '--recovery-priority-high-hp-approach-stamina-milli') {
-      config.recoveryPriorityHighHpApproachStaminaMilli = numberEnv(argv[++i], config.recoveryPriorityHighHpApproachStaminaMilli);
-    } else if (arg === '--self-test') {
-      config.selfTest = true;
-    } else if (arg === '--help' || arg === '-h') {
-      config.help = true;
     } else {
       throw new Error(`unknown argument: ${arg}`);
     }
   }
-  if (!['read-only', 'movement-only', 'non-combat-profit', 'profit-live', 'combat-dry-run', 'combat-live'].includes(String(config.controlMode || ''))) {
+  if (!CONTROL_MODES.includes(String(config.controlMode || ''))) {
     throw new Error(`unsupported control mode: ${config.controlMode}`);
   }
   if (String(config.sourceIpInterface || '') !== DEFAULTS.sourceIpInterface) {

@@ -167,6 +167,7 @@ const {
 const {
   createBrowserlessDecisionWorker
 } = require('./browserless/decision-worker');
+const { workerTrackerOptions } = require('./browserless/worker-tracker-options');
 const {
   parseBrowserlessRunnerArgs
 } = require('./browserless/config');
@@ -319,36 +320,12 @@ const {
 } = require('../strategy/action-arbitration');
 const {
   coinRouteKey: coinRouteKeyCore,
-  coinRouteLegStaminaCostCore,
-  coinRouteLegClearCore,
-  coinRoutePointLimitCore,
-  coinRouteSummaryCore,
-  coinRoutePoints: coinRoutePointsCore,
-  buildCoinRouteFromAnchorCore,
-  coinRouteSkipsCloserFirstCoinCore,
-  coinRouteSkipsCloserRoutePointCore,
-  coinRouteSkipsHeldSingleCoinCore,
-  closerCoinRouteForFirstTargetCore,
-  coinRouteMatchesHeldChoiceCore,
-  heldCoinRouteBeatsSwitchCore,
   pickCoinRouteOpportunityCore
 } = require('../strategy/coin-route');
 const {
   runStrategyModuleSelfTests
 } = require('../strategy/self-test');
 const { runDropRaceObservabilitySelfTest } = require('./browserless/drop-race-observability');
-
-function createMapStorage(data = new Map()) {
-  return {
-    get length() {
-      return data.size;
-    },
-    key: index => Array.from(data.keys())[index] ?? null,
-    getItem: key => (data.has(key) ? data.get(key) : null),
-    setItem: (key, value) => data.set(key, String(value)),
-    removeItem: key => data.delete(key)
-  };
-}
 
 async function runSelfTest() {
   const cfg = {
@@ -2054,44 +2031,6 @@ async function runSelfTest() {
       .filter(coin => opportunityStaminaAffordable(self, opportunityCoinStaminaCost(coin)))[0] || null;
   }
 
-  function pickSnapshotCoinDestination(self, coins, activeThreats, options = {}) {
-    const allowIdleFallback = Boolean(options.allowIdleFallback || options.idleFallback);
-    if (!allowIdleFallback && !options.ignoreRealtimeLocalCoin && pickRealtimeLocalCoin(self, coins, activeThreats)) return null;
-    const candidates = safeCoins(self, filterLocalSnapshotCoins(self, coins).filter(isSnapshotOnlyCoin), activeThreats, cfg.snapshotCoinMaxDistance);
-    if (!candidates.length) return null;
-    let best = null;
-    let idleBest = null;
-    const radius = Number(cfg.snapshotCoinClusterRadius || cfg.fieldMigrationClusterRadius);
-    const minCoins = Math.max(1, Number(cfg.snapshotCoinClusterMinCoins || 1));
-    for (const coin of candidates) {
-      const members = candidates.filter(other => dist(coin, other) <= radius);
-      const totalAmount = members.reduce((sum, item) => sum + Number(item.amount || 0), 0);
-      const staminaCost = opportunityCoinStaminaCost(coin);
-      const score = opportunityValueScore(totalAmount, staminaCost, cfg.coinOpportunityValue);
-      const item = {
-        ...coin,
-        snapshotMembers: members.length,
-        snapshotAmount: totalAmount,
-        snapshotScore: score,
-        opportunityScore: score,
-        opportunityStaminaCost: staminaCost
-      };
-      const affordable = opportunityStaminaAffordable(self, staminaCost);
-      if (affordable && snapshotCoinWorthLongTravel(coin, members.length, totalAmount)) {
-        if (!best
-        || item.snapshotScore > best.snapshotScore
-        || (item.snapshotScore === best.snapshotScore && members.length >= minCoins && best.snapshotMembers < minCoins)
-        || (item.snapshotScore === best.snapshotScore && item.distance < best.distance)) best = item;
-      }
-      if (allowIdleFallback && (!idleBest
-        || item.snapshotScore > idleBest.snapshotScore
-        || (item.snapshotScore === idleBest.snapshotScore && item.distance < idleBest.distance))) {
-        idleBest = item;
-      }
-    }
-    return best || (idleBest ? { ...idleBest, snapshotIdleFallback: true, opportunityScore: idleBest.snapshotScore } : null);
-  }
-
   function mergeThreatLists(...lists) {
     const merged = [];
     const seen = new Set();
@@ -2108,19 +2047,6 @@ async function runSelfTest() {
       }
     }
     return merged.sort((a, b) => Number(a.distance || Infinity) - Number(b.distance || Infinity));
-  }
-
-  function snapshotCoinWorthLongTravel(coin, members = 1, totalAmount = null) {
-    const memberCount = Math.max(1, Number(members || 1));
-    const minCoins = Math.max(1, Number(cfg.snapshotCoinClusterMinCoins || 1));
-    if (memberCount >= minCoins) return true;
-    const distance = Number(coin?.distance ?? Infinity);
-    if (!Number.isFinite(distance)) return false;
-    const amount = Math.max(0, Number(totalAmount ?? coin?.amount ?? 0));
-    const baseMax = Math.max(0, Number(cfg.snapshotSingleCoinMaxDistance || cfg.globalCoinMaxDistance || cfg.coinMaxDistance || 0));
-    const perAmount = Math.max(0, Number(cfg.snapshotSingleCoinDistancePerAmount || 0));
-    const maxDistance = Math.max(baseMax, amount * perAmount);
-    return distance <= maxDistance;
   }
 
   function snapshotCoinNavigationReason(coin) {
@@ -2303,29 +2229,6 @@ async function runSelfTest() {
   function coinRouteKey(coin) {
     return coinRouteKeyCore(coin);
   }
-  function coinRouteLegStaminaCost(from, to) {
-    return coinRouteLegStaminaCostCore(from, to, coinRouteCoreOptions());
-  }
-  function coinRouteLegClear(from, to, activeThreats) {
-    return coinRouteLegClearCore(from, to, activeThreats, coinRouteCoreOptions(from));
-  }
-  function coinRoutePointLimit(anchor, candidates) {
-    return coinRoutePointLimitCore(anchor, candidates, coinRouteCoreOptions());
-  }
-  function coinRouteSummary(route, self) {
-    return coinRouteSummaryCore(route, self, coinRouteCoreOptions(self));
-  }
-  function coinRoutePoints(route) {
-    return coinRoutePointsCore(route);
-  }
-  function buildCoinRouteFromAnchor(self, anchor, candidates, activeThreats) {
-    return buildCoinRouteFromAnchorCore(self, anchor, candidates, activeThreats, coinRouteCoreOptions(self));
-  }
-
-  function coinRouteSkipsCloserFirstCoin(self, route, candidates) {
-    return coinRouteSkipsCloserFirstCoinCore(self, route, candidates, coinRouteCoreOptions(self));
-  }
-
   function coinRouteIdsFrom(value) {
     const ids = Array.isArray(value?.coinRoute?.ids) ? value.coinRoute.ids : (Array.isArray(value?.routeIds) ? value.routeIds : value?.coinRouteIds);
     return Array.isArray(ids) ? ids.map(id => String(id)).filter(Boolean) : [];
@@ -2348,18 +2251,6 @@ async function runSelfTest() {
     const id = opportunityChoiceId(choice);
     if (!id && id !== '0') return null;
     return choice;
-  }
-
-  function coinRouteSkipsHeldSingleCoin(self, route, choice) {
-    return coinRouteSkipsHeldSingleCoinCore(self, route, choice, coinRouteCoreOptions(self));
-  }
-
-  function coinRouteMatchesHeldChoice(route, choice) {
-    return coinRouteMatchesHeldChoiceCore(route, choice, coinRouteCoreOptions());
-  }
-
-  function heldCoinRouteBeatsSwitch(heldRoute, bestRoute) {
-    return heldCoinRouteBeatsSwitchCore(heldRoute, bestRoute, coinRouteCoreOptions());
   }
 
   function pickCoinRouteOpportunity(self, coins, activeThreats) {
@@ -3899,17 +3790,6 @@ async function runSelfTest() {
     const lastDamageAt = same ? Number(previous.lastDamageAt || previous.at || Date.now()) : Date.now();
     return Math.max(0, Date.now() - lastDamageAt);
   }
-  function combatLowHpNoDamageLeaveState(selfHp, targetHp, noDamageMs) {
-    const threshold = Math.max(0, Number(cfg.combatLowHpNoDamageLeaveThreshold || 0));
-    const waitMs = Math.max(0, Number(cfg.combatLowHpNoDamageLeaveMs || 0));
-    const minGap = Number.isFinite(Number(cfg.combatLowHpNoDamageMinGap))
-      ? Number(cfg.combatLowHpNoDamageMinGap)
-      : 0;
-    const hpGap = Number(targetHp) - Number(selfHp);
-    if (!threshold || !waitMs || !(Number(selfHp) < threshold) || !(hpGap >= minGap) || !(Number(noDamageMs) >= waitMs)) return null;
-    return { selfHp, targetHp, hpGap, noDamageMs, threshold, waitMs, minGap };
-  }
-
   function combatRetreatingTargetState(self, target, targetDistance, damageState = null) {
     const attackRange = Math.max(0, Number(cfg.combatAttackRange || 0));
     const disengageRange = Math.max(attackRange, Number(cfg.combatDisengageRange || cfg.combatEngageGraceRange || attackRange || 0));
@@ -5496,10 +5376,25 @@ async function runSelfTest() {
     }
   }
 
+  // Eager cases share state in registration order. Only deferred cases run after filtering.
+  const checkCase = (name, run, want) => ({ name, got: run(), want });
+  const deferredCase = (name, got, want) => ({ name, got, want });
+
+  const restedSelf = extra => ({ user_id: 1, x: 0, y: 0, hp: 100, ...extra, stamina_5s_remaining_milli: 10000 });
+  const nativeSelfFixture = (x, y) => ({ entity_id: 1, user_id: 7, name: 'self', x, y, hp: 100, max_hp: 100 });
+  const liveDecisionOptions = extra => ({ nowMs: 1200, controlMode: 'profit-live', ...extra });
+  const testPos = (tick, entities, bullets = []) => ({ type: 'pos', tick, entities, bullets });
+  const testSnapshot = (tick, entities, coin_drops = [], messages = []) => ({
+    type: 'snapshot', tick, entities, bullets: [], coin_drops, messages
+  });
+  const testRealtime = (tick, self, entities, frameAgeMs = 0, coinDrops = []) => ({
+    tick, frameAgeMs, self, entities, bullets: [], coinDrops
+  });
+  const testPlayerState = realtime => ({ userId: 7, realtime, fallback: { coinDrops: [] } });
+
   const cases = [
-    {
-      name: 'main-thread release budget gates CPU work and keeps wall spikes diagnostic',
-      got: (() => {
+    checkCase('main-thread release budget gates CPU work and keeps wall spikes diagnostic',
+      () => {
         const stats = createMainThreadTimingStats(50);
         const wallSpike = recordMainThreadTask(stats, 'wall-spike', 99, {}, {
           workProfile: { cpuUsageSource: 'linux-main-thread-schedstat', cpuWorkMs: 48 }
@@ -5515,12 +5410,9 @@ async function runSelfTest() {
           stats.wallViolationCount,
           stats.violationCount
         ].join('|');
-      })(),
-      want: 'false|true|true|false|1|1'
-    },
-    {
-      name: 'benchmark CPU gate ignores wall-only diagnostics and rejects missing CPU samples',
-      got: (() => {
+      }, 'false|true|true|false|1|1'),
+    checkCase('benchmark CPU gate ignores wall-only diagnostics and rejects missing CPU samples',
+      () => {
         const result = evaluateCpuGate({
           wallOnly: { count: 1, maxMs: 99 },
           measured: { count: 2, cpuCount: 2, maxCpuMs: 48, maxMs: 99 },
@@ -5528,12 +5420,9 @@ async function runSelfTest() {
           violation: { count: 1, cpuCount: 1, maxCpuMs: 55, maxMs: 55 }
         }, 50);
         return [result.overBudget.length, result.missing.length, result.maxCpuMs].join('|');
-      })(),
-      want: '1|1|55'
-    },
-    {
-      name: 'browserless shared combat fire budget blocks close-pressure double authorization',
-      got: (() => {
+      }, '1|1|55'),
+    checkCase('browserless shared combat fire budget blocks close-pressure double authorization',
+      () => {
         const fireGate = {
           active: true,
           suppressFire: true,
@@ -5597,12 +5486,10 @@ async function runSelfTest() {
           switched.targetId,
           switched.sharedBudgetUsed
         ].join('|');
-      })(),
-      want: 'false|3|true|true||2|true|true|coverage-no-marginal-gain|true|shared-fire-budget-exhausted|0|false|target-b|0'
-    },
-    {
-      name: 'browserless committed pressure attack fires at full cadence while preserving post-shot movement stamina',
-      got: (() => {
+      },
+      'false|3|true|true||2|true|true|coverage-no-marginal-gain|true|shared-fire-budget-exhausted|0|false|target-b|0'),
+    checkCase('browserless committed pressure attack fires at full cadence while preserving post-shot movement stamina',
+      () => {
         const paused = determineCombatFireState(
           { stamina_5s_remaining_milli: 3099 },
           { user_id: 8 },
@@ -5630,12 +5517,9 @@ async function runSelfTest() {
           budget.suppressFire,
           budget.authorizationSource
         ].join('|');
-      })(),
-      want: 'pressure|close-pressure-full-attack|pressure|500||false|close-pressure-full-attack'
-    },
-    {
-      name: 'browserless stable close range overrides exhausted high-entropy fire gates without coverage',
-      got: (() => {
+      }, 'pressure|close-pressure-full-attack|pressure|500||false|close-pressure-full-attack'),
+    checkCase('browserless stable close range overrides exhausted high-entropy fire gates without coverage',
+      () => {
         let closeBandReserve = null;
         for (let index = 0; index < 3; index += 1) {
           closeBandReserve = updateCloseBandReserveCore(closeBandReserve, {
@@ -5683,12 +5567,9 @@ async function runSelfTest() {
           disabledCloseBand.stableBandEligible,
           disabled.suppressFire
         ].join('|');
-      })(),
-      want: 'true|false|close-range-fire-override|false|true|budget-state-invalid|false|true'
-    },
-    {
-      name: 'browserless post-attack settlement consumes observed and expired generations without A-B-A reinsertion',
-      got: (() => {
+      }, 'true|false|close-range-fire-override|false|true|budget-state-invalid|false|true'),
+    checkCase('browserless post-attack settlement consumes observed and expired generations without A-B-A reinsertion',
+      () => {
         const attack = {
           id: 8,
           name: 'target',
@@ -5752,12 +5633,10 @@ async function runSelfTest() {
           rearmed.selected?.lastAttackAt,
           fiveLoggedGroupsStayTerminal
         ].join('|');
-      })(),
-      want: 'pending|drop-observed|pickup-protected|settled|true|matched-drop-disappeared|settled|true|expired|true|expired|true|pending|50100|true'
-    },
-    {
-      name: 'browserless attack history retains target HP for disappearance plausibility',
-      got: (() => {
+      },
+      'pending|drop-observed|pickup-protected|settled|true|matched-drop-disappeared|settled|true|expired|true|expired|true|pending|50100|true'),
+    checkCase('browserless attack history retains target HP for disappearance plausibility',
+      () => {
         const stateful = {};
         const entry = recordAttackHistoryFromActionResult(stateful, {
           kind: 'profit-attack',
@@ -5765,12 +5644,9 @@ async function runSelfTest() {
           shoot: { ok: true, skipped: false, command: { id: 1 } }
         }, null, { nowMs: 1000 });
         return [entry?.hp, entry?.maxHp, stateful.attackHistory?.[0]?.hp].join('|');
-      })(),
-      want: '77|100|77'
-    },
-    {
-      name: 'browserless single coin bait exact distant regressions select eligible alternatives or wait',
-      got: (() => {
+      }, '77|100|77'),
+    checkCase('browserless single coin bait exact distant regressions select eligible alternatives or wait',
+      () => {
         const nowMs = Date.parse('2026-07-20T04:00:00.000Z');
         const options = {
           userId: 7,
@@ -5818,12 +5694,10 @@ async function runSelfTest() {
           run('6465', 12019),
           run('7181', 10116, { id: '7218', amount: 1, distance: 7663 })
         ].join('|');
-      })(),
-      want: 'dynamic-profit-threshold-wait:0:1200|4231:0:1200|5799:0:1200|6354:0:1200|dynamic-profit-threshold-wait:0:1200|7218:0:1200'
-    },
-    {
-      name: 'browserless pending exit persists 502 metadata and clears only on fresh self absence',
-      got: (() => {
+      },
+      'dynamic-profit-threshold-wait:0:1200|4231:0:1200|5799:0:1200|6354:0:1200|dynamic-profit-threshold-wait:0:1200|7218:0:1200'),
+    checkCase('browserless pending exit persists 502 metadata and clears only on fresh self absence',
+      () => {
         const nowMs = Date.parse('2026-07-20T06:00:00.000Z');
         const pending = pendingExitFromCanary(null, {
           runId: 'failed-exit-run',
@@ -5922,12 +5796,10 @@ async function runSelfTest() {
           roundTrip.requestAttemptCount,
           productionShapePending.targetId
         ].join('|');
-      })(),
-      want: 'frame-gap|31361|1|4|85|HTTP 502|true|snapshot-self-present|true|fresh-snapshot-self-absent|true|false|exit-recovery|100|exit-recovery|100|pending-exit|frame-gap|4|1789'
-    },
-    {
-      name: 'browserless pending exit self-present run is exit-only until leave confirmation',
-      got: () => (async () => {
+      },
+      'frame-gap|31361|1|4|85|HTTP 502|true|snapshot-self-present|true|fresh-snapshot-self-absent|true|false|exit-recovery|100|exit-recovery|100|pending-exit|frame-gap|4|1789'),
+    deferredCase('browserless pending exit self-present run is exit-only until leave confirmation',
+      async () => {
         let t = Date.parse('2026-07-20T06:05:00.000Z');
         let receiveFrame = null;
         let recoverySnapshotConfig = null;
@@ -5939,14 +5811,10 @@ async function runSelfTest() {
           safety: { event: { reason: 'frame-gap', shouldLeave: true, at: new Date(t - 900).toISOString() } },
           leave: { ok: false, error: 'HTTP 502', attempts: [{ status: 502 }] }
         }, t);
-        const frame = encodeGrzFrameForTest({
-          type: 'pos', tick: 100,
-          entities: [
+        const frame = encodeGrzFrameForTest(testPos(100, [
             { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 85, max_hp: 100, stamina_5s_remaining_milli: 10000 },
             { entity_id: 2, user_id: 8, name: 'enemy', x: 5000, y: 0, hp: 100, max_hp: 100, current_join_mode: 'Active', firing: true }
-          ],
-          bullets: []
-        });
+          ]));
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://self-test.invalid', userId: 7, sessionToken: 'pending-exit-token',
           readOnly: false, controlMode: 'profit-live', combatEnabled: true,
@@ -5997,12 +5865,10 @@ async function runSelfTest() {
           result.recovery.exitOutcomes.find(item => item.exitAttemptId !== pendingExit.exitAttemptId)?.recoveredFromExitAttemptId === pendingExit.exitAttemptId,
           result.recovery.exitOutcomes.find(item => item.exitAttemptId !== pendingExit.exitAttemptId)?.httpStatuses.join(',')
         ].join('|');
-      })(),
-      want: 'exit-recovery|true|exit-recovery|true|0|0|false|false|1|0|self-present-recovered|confirmed-absent|true|200'
-    },
-    {
-      name: 'browserless pending exit recovery suppresses websocket handshake before active join',
-      got: () => (async () => {
+      },
+      'exit-recovery|true|exit-recovery|true|0|0|false|false|1|0|self-present-recovered|confirmed-absent|true|200'),
+    deferredCase('browserless pending exit recovery suppresses websocket handshake before active join',
+      async () => {
         let t = Date.parse('2026-07-30T04:02:46.820Z');
         let connectAttemptCount = 0;
         let activeJoinCount = 0;
@@ -6067,12 +5933,10 @@ async function runSelfTest() {
           logs.some(item => item.type === 'canary-ws-connect-suppressed-after-leave'),
           confirmed?.reloginAllowed
         ].join('|');
-      })(),
-      want: 'false|combat-hp-disadvantage-leave|true|0|0|missing-transport|false|not-pending|suppressed-for-exit-recovery|0|0|false|true|true'
-    },
-    {
-      name: 'browserless leave confirmation closes an already active transport without pending-connect cancellation',
-      got: () => (async () => {
+      },
+      'false|combat-hp-disadvantage-leave|true|0|0|missing-transport|false|not-pending|suppressed-for-exit-recovery|0|0|false|true|true'),
+    deferredCase('browserless leave confirmation closes an already active transport without pending-connect cancellation',
+      async () => {
         let t = Date.parse('2026-07-30T04:10:00.000Z');
         let stopRequested = false;
         let transportOpen = true;
@@ -6141,24 +6005,16 @@ async function runSelfTest() {
           result.decisions.evaluatedCount,
           result.actions.shootSentCount
         ].join('|');
-      })(),
-      want: 'false|true|true|leave-confirmed|false|not-pending|true|1|1|0|0'
-    },
-    {
-      name: 'browserless stale websocket open after leave is blocked and independently reasserted',
-      got: () => (async () => {
+      }, 'false|true|true|leave-confirmed|false|not-pending|true|1|1|0|0'),
+    deferredCase('browserless stale websocket open after leave is blocked and independently reasserted',
+      async () => {
         let t = Date.parse('2026-07-30T04:20:00.000Z');
         let leaveCalls = 0;
         let activeJoinCount = 0;
         let transportCloseCount = 0;
         const logs = [];
         const safetyController = createBrowserlessSafetyController({ now: () => t });
-        const frame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 100,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 85, max_hp: 100 }],
-          bullets: []
-        });
+        const frame = encodeGrzFrameForTest(testPos(100, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 85, max_hp: 100 }]));
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://self-test.invalid',
           userId: 7,
@@ -6244,12 +6100,9 @@ async function runSelfTest() {
           result.actions.sentCount,
           reassertedOutcome?.reloginAllowed
         ].join('|');
-      })(),
-      want: 'false|explicit-stop|true|2|1|1|blocked-after-open|true|true|true|true|201|true|false|1|0|true'
-    },
-    {
-      name: 'browserless pending exit websocket failure remains exit-only and immediately retryable',
-      got: () => (async () => {
+      }, 'false|explicit-stop|true|2|1|1|blocked-after-open|true|true|true|true|201|true|false|1|0|true'),
+    deferredCase('browserless pending exit websocket failure remains exit-only and immediately retryable',
+      async () => {
         const t = Date.parse('2026-07-20T06:10:00.000Z');
         const pendingExit = pendingExitFromCanary(null, {
           runId: 'prior-failed-exit-ws',
@@ -6279,12 +6132,9 @@ async function runSelfTest() {
           result.decisions.evaluatedCount,
           result.actions.shootSentCount
         ].join('|');
-      })(),
-      want: 'exit-recovery|true|ws-closed|0|0'
-    },
-    {
-      name: 'browserless stale pending-exit snapshot retries the same audit chain',
-      got: () => (async () => {
+      }, 'exit-recovery|true|ws-closed|0|0'),
+    deferredCase('browserless stale pending-exit snapshot retries the same audit chain',
+      async () => {
         let t = Date.parse('2026-07-20T06:15:00.000Z');
         let wsOpened = false;
         const pendingExit = pendingExitFromCanary(null, {
@@ -6333,12 +6183,9 @@ async function runSelfTest() {
           result.actions.shootSentCount,
           wsOpened
         ].join('|');
-      })(),
-      want: 'true|2|8|502,502,502,502,502,502,502,502|0|true|0|false'
-    },
-    {
-      name: 'browserless expired pending exit records timeout and renews a protected leave chain',
-      got: () => (async () => {
+      }, 'true|2|8|502,502,502,502,502,502,502,502|0|true|0|false'),
+    deferredCase('browserless expired pending exit records timeout and renews a protected leave chain',
+      async () => {
         let t = Date.parse('2026-07-20T06:20:00.000Z');
         let wsOpened = false;
         const oldPending = pendingExitFromCanary(null, {
@@ -6391,61 +6238,40 @@ async function runSelfTest() {
           result.actions.shootSentCount,
           wsOpened
         ].join('|');
-      })(),
-      want: 'timeout-unconfirmed|false|true|true|1|4|502,502,502,502|exit-recovery|0|false'
-    },
-    {
-      name: 'strategy module self-tests pass',
-      got: (() => {
+      }, 'timeout-unconfirmed|false|true|true|1|4|502,502,502,502|exit-recovery|0|false'),
+    checkCase('strategy module self-tests pass',
+      () => {
         const result = runStrategyModuleSelfTests();
         return `${result.failed}:${result.success}`;
-      })(),
-      want: '0:true'
-    },
-    {
-      name: 'browserless hot-path release clock and Worker feedback self-test passes',
-      got: async () => {
+      }, '0:true'),
+    deferredCase('browserless hot-path release clock and Worker feedback self-test passes',
+      async () => {
         const { runHotPathReleaseSelfTest } = require('./browserless/hot-path-release-self-test');
         const result = await runHotPathReleaseSelfTest();
         return result.ok;
-      },
-      want: true
-    },
-    {
-      name: 'browserless unconfirmed WS entry recovery self-test passes',
-      got: async () => {
+      }, true),
+    deferredCase('browserless unconfirmed WS entry recovery self-test passes',
+      async () => {
         const { runWsConnectRecoverySelfTest } = require('./browserless/ws-connect-recovery-self-test');
         const result = await runWsConnectRecoverySelfTest();
         return result.ok;
-      },
-      want: true
-    },
-    {
-      name: 'browserless websocket transport real binary frames and source binding self-test passes',
-      got: async () => {
+      }, true),
+    deferredCase('browserless websocket transport real binary frames and source binding self-test passes',
+      async () => {
         const { runWsTransportSelfTest } = require('./browserless/ws-transport-self-test');
         return (await runWsTransportSelfTest()).ok;
-      },
-      want: true
-    },
-    {
-      name: 'browserless drop-race evidence and lifecycle regressions pass',
-      got: () => require('./browserless/drop-race-evidence-self-test').runDropRaceEvidenceSelfTest().ok,
-      want: true
-    },
-    {
-      name: 'browserless drop-race observability self-test passes',
-      got: (() => {
+      }, true),
+    deferredCase('browserless drop-race evidence and lifecycle regressions pass',
+      () => require('./browserless/drop-race-evidence-self-test').runDropRaceEvidenceSelfTest().ok, true),
+    checkCase('browserless drop-race observability self-test passes',
+      () => {
         const result = runDropRaceObservabilitySelfTest();
         return `${result.ok}:${result.cases}:${result.maxCompetitors}`;
-      })(),
-      want: 'true:18:8'
-    },
-    {
-      // UC-018: a snapshot-sourced Drop reading is valid attribution evidence,
-      // but the delta must carry the weaker of its two endpoints' authorities.
-      name: 'drop-race Drop deltas label snapshot-sourced attribution',
-      got: (() => {
+      }, 'true:18:8'),
+    // UC-018: a snapshot-sourced Drop reading is valid attribution evidence,
+    // but the delta must carry the weaker of its two endpoints' authorities.
+    checkCase('drop-race Drop deltas label snapshot-sourced attribution',
+      () => {
         const baseline = {
           selfDrop: 10,
           selfDropAuthority: 'snapshot',
@@ -6467,48 +6293,34 @@ async function runSelfTest() {
           result.selfDropAuthority,
           ...result.competitorDropDeltas.map(item => `${item.id}:${item.delta}:${item.authority}`)
         ].join('|');
-      })(),
-      want: '3|snapshot|20:2:realtime|21:2:snapshot'
-    },
-    {
-      // A baseline recorded before UC-018 stored a bare number; it must keep
-      // working rather than silently dropping the delta.
-      name: 'drop-race Drop deltas accept a pre-UC-018 numeric baseline',
-      got: (() => {
+      }, '3|snapshot|20:2:realtime|21:2:snapshot'),
+    // A baseline recorded before UC-018 stored a bare number; it must keep
+    // working rather than silently dropping the delta.
+    checkCase('drop-race Drop deltas accept a pre-UC-018 numeric baseline',
+      () => {
         const result = dropRaceDropDeltas(
           { selfDrop: 2, competitorDrops: { '20': 5 } },
           { user_id: 7, drop: 6, dropAuthority: 'realtime' },
           [{ user_id: 20, drop: 5, dropAuthority: 'realtime' }]
         );
         return `${result.selfDropDelta}:${result.selfDropAuthority}:${result.competitorDropDeltas[0].delta}:${result.competitorDropDeltas[0].authority}`;
-      })(),
-      want: '4:realtime:0:realtime'
-    },
-    {
-      // An unknown Drop or an unlabelled authority must not fabricate a delta.
-      name: 'drop-race Drop deltas suppress unknown readings',
-      got: (() => {
+      }, '4:realtime:0:realtime'),
+    // An unknown Drop or an unlabelled authority must not fabricate a delta.
+    checkCase('drop-race Drop deltas suppress unknown readings',
+      () => {
         const result = dropRaceDropDeltas(
           { selfDrop: null, competitorDrops: { '20': { drop: 3, authority: 'snapshot' } } },
           { user_id: 7, drop: 9, dropAuthority: 'snapshot' },
           [{ user_id: 20, drop: null, dropAuthority: 'snapshot' }]
         );
         return `${result.selfDropDelta}:${result.selfDropAuthority}:${result.competitorDropDeltas.length}`;
-      })(),
-      want: 'null::0'
-    },
-    {
-      name: 'shared GRZ frame parser decodes gzip pos summaries',
-      got: (() => {
-        const parsed = parseGrzFrame(encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 42,
-          entities: [
+      }, 'null::0'),
+    checkCase('shared GRZ frame parser decodes gzip pos summaries',
+      () => {
+        const parsed = parseGrzFrame(encodeGrzFrameForTest(testPos(42, [
             { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90, cell: [2, 3, 4] },
             { entity_id: 2, user_id: 8, name: 'other', x: 500, y: 900 }
-          ],
-          bullets: [{ bullet_id: 3 }]
-        }), { userId: 7 });
+          ], [{ bullet_id: 3 }])), { userId: 7 });
         return [
           parsed.format,
           parsed.version,
@@ -6521,12 +6333,9 @@ async function runSelfTest() {
           parsed.decodedSummary?.self?.name,
           parsed.decodedSummary?.self?.cell?.join(',')
         ].join('|');
-      })(),
-      want: 'GRZ1|1|gzip|pos|42|2|1|true|self|2,3'
-    },
-    {
-      name: 'shared GRZ frame parser summarizes shoot acknowledgements',
-      got: (() => {
+      }, 'GRZ1|1|gzip|pos|42|2|1|true|self|2,3'),
+    checkCase('shared GRZ frame parser summarizes shoot acknowledgements',
+      () => {
         const parsed = parseGrzFrame(encodeGrzFrameForTest({
           type: 'shoot_ok',
           tick: 77,
@@ -6547,29 +6356,20 @@ async function runSelfTest() {
           parsed.decodedSummary?.ack?.range_cm,
           Object.prototype.hasOwnProperty.call(parsed.decodedSummary?.ack || {}, 'ignored_extra')
         ].join('|');
-      })(),
-      want: 'shoot_ok|101|7|14500|false'
-    },
-    {
-      name: 'shared GRZ frame parser ignores non-GRZ buffers',
-      got: Object.keys(parseGrzFrame(Buffer.from('plain text'))).length,
-      want: 0
-    },
-    {
-      name: 'shared GRZ frame parser reports gzip decode errors',
-      got: (() => {
+      }, 'shoot_ok|101|7|14500|false'),
+    checkCase('shared GRZ frame parser ignores non-GRZ buffers',
+      () => Object.keys(parseGrzFrame(Buffer.from('plain text'))).length, 0),
+    checkCase('shared GRZ frame parser reports gzip decode errors',
+      () => {
         const parsed = parseGrzFrame(Buffer.concat([
           Buffer.from('GRZ1', 'ascii'),
           Buffer.from([1]),
           Buffer.from([0x1f, 0x8b, 0x00, 0x00])
         ]));
         return parsed.format + '|' + parsed.compression + '|' + Boolean(parsed.decodeError);
-      })(),
-      want: 'GRZ1|gzip|true'
-    },
-    {
-      name: 'shared GRZ JSON summary counts snapshot fallback fields',
-      got: (() => {
+      }, 'GRZ1|gzip|true'),
+    checkCase('shared GRZ JSON summary counts snapshot fallback fields',
+      () => {
         const summary = summarizeGrzJson({
           type: 'snapshot',
           tick: '88',
@@ -6594,12 +6394,9 @@ async function runSelfTest() {
           summary.visibleCount,
           summary.occupiedCells
         ].join('|');
-      })(),
-      want: 'snapshot|88|0|0|2|1|1001|55|12|9'
-    },
-    {
-      name: 'browserless session client parses callback meta refresh login',
-      got: () => (async () => {
+      }, 'snapshot|88|0|0|2|1|1001|55|12|9'),
+    deferredCase('browserless session client parses callback meta refresh login',
+      async () => {
         const origin = 'https://grasp-rat-game.h-e.top';
         const result = await submitGameCallbackUrl(`${origin}/auth/linuxdo/callback?code=secret-code`, {
           gameOrigin: origin,
@@ -6616,12 +6413,9 @@ async function runSelfTest() {
           result.summary.refreshUrl.includes('[redacted]'),
           result.summary.textSample === ''
         ].join('|');
-      })(),
-      want: '42|secret-token|true|true|true'
-    },
-    {
-      name: 'browserless session redaction covers URLs cookies and bearer tokens',
-      got: (() => {
+      }, '42|secret-token|true|true|true'),
+    checkCase('browserless session redaction covers URLs cookies and bearer tokens',
+      () => {
         const text = redactSecrets('https://x.test/?code=abc&token=def &amp;token=ghi auth.session-token=jkl; Authorization: Bearer mno.pqr');
         const structured = redactStructuredSecrets({
           token: 'abc',
@@ -6636,12 +6430,9 @@ async function runSelfTest() {
           structured.nested.sessionToken,
           structured.nested.url.includes('[redacted]')
         ].join('|');
-      })(),
-      want: 'true|[redacted]|[redacted]|true'
-    },
-    {
-      name: 'browserless leave client summarizes confirmed leave response',
-      got: () => (async () => {
+      }, 'true|[redacted]|[redacted]|true'),
+    deferredCase('browserless leave client summarizes confirmed leave response',
+      async () => {
         const result = await browserlessLeaveOnce({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
           userId: 7,
@@ -6673,12 +6464,9 @@ async function runSelfTest() {
           result.summary.joined,
           result.durationMs
         ].join('|');
-      })(),
-      want: 'true|true|200|true|left|UserRecordOnly|25'
-    },
-    {
-      name: 'browserless leave client retries until verified leave',
-      got: () => (async () => {
+      }, 'true|true|200|true|left|UserRecordOnly|25'),
+    deferredCase('browserless leave client retries until verified leave',
+      async () => {
         let calls = 0;
         const result = await browserlessLeaveWithVerification({
           retryMax: 2,
@@ -6696,12 +6484,9 @@ async function runSelfTest() {
           calls,
           result.attempts.map(item => item.stage).join(',')
         ].join('|');
-      })(),
-      want: 'true|2|initial,retry-1'
-    },
-    {
-      name: 'browserless leave client honors retryable response delay',
-      got: () => (async () => {
+      }, 'true|2|initial,retry-1'),
+    deferredCase('browserless leave client honors retryable response delay',
+      async () => {
         let calls = 0;
         const sleeps = [];
         const direct = browserlessRetryDelayMsForLeaveAttempt({
@@ -6730,12 +6515,9 @@ async function runSelfTest() {
           calls,
           sleeps.join(',')
         ].join('|');
-      })(),
-      want: '60000|true|2|60000'
-    },
-    {
-      name: 'browserless leave client retries unconfirmed responses after short default delay',
-      got: () => (async () => {
+      }, '60000|true|2|60000'),
+    deferredCase('browserless leave client retries unconfirmed responses after short default delay',
+      async () => {
         let calls = 0;
         const sleeps = [];
         const result = await browserlessLeaveWithVerification({
@@ -6749,12 +6531,9 @@ async function runSelfTest() {
           }
         });
         return [result.ok, calls, sleeps.join(',')].join('|');
-      })(),
-      want: 'true|2|200'
-    },
-    {
-      name: 'browserless leave client creates the initial request before yielding the safety callback stack',
-      got: () => (async () => {
+      }, 'true|2|200'),
+    deferredCase('browserless leave client creates the initial request before yielding the safety callback stack',
+      async () => {
         let requested = false;
         const pending = browserlessLeaveWithVerification({
           retryMax: 0,
@@ -6771,12 +6550,9 @@ async function runSelfTest() {
         const requestedBeforeAwait = requested;
         const result = await pending;
         return [requestedBeforeAwait, result.ok, result.attempts[0].stage].join('|');
-      })(),
-      want: 'true|true|initial'
-    },
-    {
-      name: 'browserless leave client hedges a pending initial request without losing its result',
-      got: () => (async () => {
+      }, 'true|true|initial'),
+    deferredCase('browserless leave client hedges a pending initial request without losing its result',
+      async () => {
         let resolveInitial = null;
         const started = [];
         const result = await browserlessLeaveWithVerification({
@@ -6811,12 +6587,9 @@ async function runSelfTest() {
           started.join(','),
           result.attempts.map(item => `${item.stage}:${item.status}:${item.ok}`).sort().join(',')
         ].join('|');
-      })(),
-      want: 'true|initial:true:false,hedge-1:true:true|hedge-1:200:true,initial:403:false'
-    },
-    {
-      name: 'browserless leave supervisor keeps hedge wall clock independent from main event loop',
-      got: () => (async () => {
+      }, 'true|initial:true:false,hedge-1:true:true|hedge-1:200:true,initial:403:false'),
+    deferredCase('browserless leave supervisor keeps hedge wall clock independent from main event loop',
+      async () => {
         let requestCount = 0;
         const server = http.createServer((_request, response) => {
           requestCount += 1;
@@ -6873,12 +6646,9 @@ async function runSelfTest() {
           await supervisor.close();
           await new Promise(resolve => server.close(resolve));
         }
-      })(),
-      want: 'true|true|true|true|true|1'
-    },
-    {
-      name: 'browserless action publication coalesces only identical no-wire skipped results',
-      got: (() => {
+      }, 'true|true|true|true|true|1'),
+    checkCase('browserless action publication coalesces only identical no-wire skipped results',
+      () => {
         const gate = createActionPublicationGate({ windowMs: 500 });
         const base = {
           ok: true,
@@ -6954,12 +6724,9 @@ async function runSelfTest() {
           status.suppressedSkippedCount,
           status.pendingSuppressedSkippedCount
         ].join('|');
-      })(),
-      want: 'true|false|false|true|2|true|true|true|true|true|true|true|true|10|2|0'
-    },
-    {
-      name: 'browserless action publication scalar fingerprint preserves normalized key semantics',
-      got: (() => {
+      }, 'true|false|false|true|2|true|true|true|true|true|true|true|true|10|2|0'),
+    checkCase('browserless action publication scalar fingerprint preserves normalized key semantics',
+      () => {
         const gate = createActionPublicationGate({ windowMs: 500 });
         const base = {
           ok: true,
@@ -7013,12 +6780,9 @@ async function runSelfTest() {
           status.publishedCount,
           status.suppressedSkippedCount
         ].join('|');
-      })(),
-      want: 'true|false|true|skipped-semantic-change|2|1'
-    },
-    {
-      name: 'browserless WS scheduler keeps latest pos and snapshot while preserving control frames',
-      got: (() => {
+      }, 'true|false|true|skipped-semantic-change|2|1'),
+    checkCase('browserless WS scheduler keeps latest pos and snapshot while preserving control frames',
+      () => {
         const processed = [];
         const scheduler = createLatestFrameScheduler({
           schedule: () => 1,
@@ -7041,12 +6805,9 @@ async function runSelfTest() {
           status.coalescedSnapshot,
           status.pending
         ].join('|');
-      })(),
-      want: 'shoot_ok:3,pos:4,snapshot:6|6|3|2|1|0'
-    },
-    {
-      name: 'browserless source-ip HTTP client reuses a keep-alive socket normally',
-      got: () => (async () => {
+      }, 'shoot_ok:3,pos:4,snapshot:6|6|3|2|1|0'),
+    deferredCase('browserless source-ip HTTP client reuses a keep-alive socket normally',
+      async () => {
         const server = http.createServer((request, response) => {
           response.statusCode = 200;
           response.setHeader('content-type', 'application/json');
@@ -7082,36 +6843,24 @@ async function runSelfTest() {
         } finally {
           await new Promise(resolve => server.close(resolve));
         }
-      })(),
-      want: 'true|true|true|true|true|true'
-    },
-    {
-      name: 'browserless runner preserves snapshot results and shortcut budgets across state transitions',
-      got: () => (async () => {
+      }, 'true|true|true|true|true|true'),
+    deferredCase('browserless runner preserves snapshot results and shortcut budgets across state transitions',
+      async () => {
         const { runBrowserlessRunnerStateTransitionSelfTest } = require('./browserless/runner-state-transition-self-test');
         return (await runBrowserlessRunnerStateTransitionSelfTest()).ok;
-      })(),
-      want: true
-    },
-    {
-      name: 'browserless status Worker owns offline reads and preserves live source authority',
-      got: () => (async () => {
+      }, true),
+    deferredCase('browserless status Worker owns offline reads and preserves live source authority',
+      async () => {
         const { runBrowserlessStatusRenderSelfTest } = require('./browserless/status-render-self-test');
         return (await runBrowserlessStatusRenderSelfTest()).ok;
-      })(),
-      want: true
-    },
-    {
-      name: 'browserless HTTP deadlines cover response bodies and release recovery owners',
-      got: () => (async () => {
+      }, true),
+    deferredCase('browserless HTTP deadlines cover response bodies and release recovery owners',
+      async () => {
         const { runSessionClientSelfTest } = require('./browserless/session-client-self-test');
         return (await runSessionClientSelfTest()).ok;
-      })(),
-      want: true
-    },
-    {
-      name: 'browserless fetch timeout aborts stalled requests',
-      got: () => (async () => {
+      }, true),
+    deferredCase('browserless fetch timeout aborts stalled requests',
+      async () => {
         try {
           await browserlessFetchWithTimeout('https://example.test/stall', {
             timeoutMs: 1,
@@ -7123,16 +6872,10 @@ async function runSelfTest() {
         } catch (err) {
           return /abort/i.test(err?.message || String(err));
         }
-      })(),
-      want: true
-    },
-    {
-      name: 'browserless snapshot safety rejects stale non-full-stamina login-point evidence',
-      got: (() => {
-        const summary = summarizeSnapshotPayload({
-          type: 'snapshot',
-          tick: 90,
-          entities: [
+      }, true),
+    checkCase('browserless snapshot safety rejects stale non-full-stamina login-point evidence',
+      () => {
+        const summary = summarizeSnapshotPayload(testSnapshot(90, [
             {
               user_id: 8,
               name: 'near-active',
@@ -7143,11 +6886,7 @@ async function runSelfTest() {
               stamina_5s_remaining_milli: 5000,
               stamina_5s_limit_milli: 10000
             }
-          ],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, {
+          ]), {
           userId: 7,
           loginPoint: { x: 0, y: 0, hp: 100, source: 'test' },
           latestKnownTick: 100,
@@ -7162,12 +6901,9 @@ async function runSelfTest() {
           summary.safety.freshness.reason,
           summary.safety.activeNearbyCount
         ].join('|');
-      })(),
-      want: 'true|false|stale-snapshot-tick|stale-snapshot-tick|1'
-    },
-    {
-      name: 'browserless snapshot safety classifies activity from 5s stamina instead of snapshot mode',
-      got: (() => {
+      }, 'true|false|stale-snapshot-tick|stale-snapshot-tick|1'),
+    checkCase('browserless snapshot safety classifies activity from 5s stamina instead of snapshot mode',
+      () => {
         const options = {
           userId: 7,
           loginPoint: { x: 0, y: 0, hp: 79, source: 'test' },
@@ -7177,14 +6913,7 @@ async function runSelfTest() {
           lowRadius: 30000,
           staminaFullRatio: 0.98
         };
-        const safetyFor = entity => summarizeSnapshotPayload({
-          type: 'snapshot',
-          tick: 101,
-          entities: [entity],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, options).safety;
+        const safetyFor = entity => summarizeSnapshotPayload(testSnapshot(101, [entity]), options).safety;
         const fullActive = safetyFor({
           user_id: 8,
           name: 'full-active',
@@ -7244,22 +6973,12 @@ async function runSelfTest() {
           compact.loginPointSafety.detail.nearestDangerous?.joinModeActive,
           compact.loginPointSafety.detail.nearestDangerous?.fullStamina5s
         ].join('|');
-      })(),
-      want: 'true|0|true|true|false|active-near-login-point|1|9|false|7000|true|0|false|7000|10000|false|false'
-    },
-    {
-      name: 'browserless snapshot safety blocks passive same-day damage actors by stable user id',
-      got: (() => {
-        const payload = {
-          type: 'snapshot',
-          tick: 101,
-          entities: [
+      }, 'true|0|true|true|false|active-near-login-point|1|9|false|7000|true|0|false|7000|10000|false|false'),
+    checkCase('browserless snapshot safety blocks passive same-day damage actors by stable user id',
+      () => {
+        const payload = testSnapshot(101, [
             { user_id: 8, name: 'known-damager', x: 100, y: 0, current_join_mode: 'Passive', life: 'Alive' }
-          ],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        };
+          ]);
         const options = {
           userId: 7,
           loginPoint: { x: 0, y: 0, hp: 100, source: 'test' },
@@ -7280,12 +6999,9 @@ async function runSelfTest() {
           unknown.safety.ok,
           unknown.safety.reason
         ].join('|');
-      })(),
-      want: 'false|damage-actor-near-login-point|0|1|8|true|true|safe'
-    },
-    {
-      name: 'browserless prelogin safety consumes the persisted daily damage tracker ids',
-      got: () => (async () => {
+      }, 'false|damage-actor-near-login-point|0|1|8|true|true|safe'),
+    deferredCase('browserless prelogin safety consumes the persisted daily damage tracker ids',
+      async () => {
         const nowMs = Date.parse('2026-07-14T01:00:00.000Z');
         const result = await runPreLoginSnapshotSafety({
           gameOrigin: 'https://example.test',
@@ -7302,14 +7018,7 @@ async function runSelfTest() {
           damagePlayerTracker: { status: () => ({ players: [{ userId: 8, name: 'known-damager' }] }) },
           fetchWithTimeout: async () => fakeResponseForTest({
             status: 200,
-            body: {
-              type: 'snapshot',
-              tick: 101,
-              entities: [{ user_id: 8, name: 'known-damager', x: 100, y: 0, current_join_mode: 'Passive', life: 'Alive' }],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+            body: testSnapshot(101, [{ user_id: 8, name: 'known-damager', x: 100, y: 0, current_join_mode: 'Passive', life: 'Alive' }])
           })
         });
         return [
@@ -7318,12 +7027,9 @@ async function runSelfTest() {
           result.response.summary.safety.damageActorNearbyCount,
           result.response.summary.safety.nearestDangerous?.user_id
         ].join('|');
-      })(),
-      want: 'false|damage-actor-near-login-point|1|8'
-    },
-    {
-      name: 'browserless prelogin safety wires easy-kill trust ahead of damage actors',
-      got: () => (async () => {
+      }, 'false|damage-actor-near-login-point|1|8'),
+    deferredCase('browserless prelogin safety wires easy-kill trust ahead of damage actors',
+      async () => {
         const nowMs = Date.parse('2026-07-14T01:00:00.000Z');
         const config = {
           gameOrigin: 'https://example.test',
@@ -7339,10 +7045,7 @@ async function runSelfTest() {
         };
         const fetchWithTimeout = async () => fakeResponseForTest({
           status: 200,
-          body: {
-            type: 'snapshot',
-            tick: 101,
-            entities: [{
+          body: testSnapshot(101, [{
               user_id: 8,
               name: 'xuanze00',
               x: 100,
@@ -7351,11 +7054,7 @@ async function runSelfTest() {
               life: 'Alive',
               stamina_5s_remaining_milli: 5000,
               stamina_5s_limit_milli: 10000
-            }],
-            bullets: [],
-            coin_drops: [],
-            messages: []
-          }
+            }])
         });
         const easyKillPlayerTracker = { status: () => ({ players: [{ userId: 8, name: 'xuanze00' }] }) };
         const trusted = await runPreLoginSnapshotSafety(config, state, {
@@ -7378,12 +7077,9 @@ async function runSelfTest() {
           damaged.reason,
           damaged.response.summary.safety.nearestDamageActor?.user_id
         ].join('|');
-      })(),
-      want: 'true|safe|1|false|damage-actor-near-login-point|8'
-    },
-    {
-      name: 'browserless prelogin safety requires three strictly increasing snapshot ticks',
-      got: () => (async () => {
+      }, 'true|safe|1|false|damage-actor-near-login-point|8'),
+    deferredCase('browserless prelogin safety requires three strictly increasing snapshot ticks',
+      async () => {
         let nowMs = Date.parse('2026-08-01T00:00:00.000Z');
         const config = {
           gameOrigin: 'https://example.test',
@@ -7404,10 +7100,7 @@ async function runSelfTest() {
               const current = index++;
               return fakeResponseForTest({
                 status: 200,
-                body: {
-                  type: 'snapshot',
-                  tick: ticks[current],
-                  entities: current === dangerousAt
+                body: testSnapshot(ticks[current], current === dangerousAt
                     ? [{
                         user_id: 8,
                         x: 100,
@@ -7417,11 +7110,7 @@ async function runSelfTest() {
                         stamina_5s_remaining_milli: 5000,
                         stamina_5s_limit_milli: 10000
                       }]
-                    : [],
-                  bullets: [],
-                  coin_drops: [],
-                  messages: []
-                }
+                    : [])
               });
             }
           });
@@ -7442,12 +7131,10 @@ async function runSelfTest() {
           dangerous.reason,
           dangerous.streak
         ].join('|');
-      })(),
-      want: 'true|3|false|stale-consecutive-snapshot-tick|0|false|stale-consecutive-snapshot-tick|false|active-near-login-point|0'
-    },
-    {
-      name: 'browserless prelogin safety bounds request exceptions and clears progress',
-      got: () => (async () => {
+      },
+      'true|3|false|stale-consecutive-snapshot-tick|0|false|stale-consecutive-snapshot-tick|false|active-near-login-point|0'),
+    deferredCase('browserless prelogin safety bounds request exceptions and clears progress',
+      async () => {
         let nowMs = Date.parse('2026-08-01T01:00:00.000Z');
         let calls = 0;
         const result = await runPreLoginSnapshotSafety({
@@ -7468,17 +7155,14 @@ async function runSelfTest() {
             if (calls === 2) throw new Error('probe transport failed');
             return fakeResponseForTest({
               status: 200,
-              body: { type: 'snapshot', tick: 100 + calls, entities: [], bullets: [], coin_drops: [], messages: [] }
+              body: testSnapshot(100 + calls, [])
             });
           }
         });
         return [result.ok, result.reason, result.streak, result.attempt, calls, result.error].join('|');
-      })(),
-      want: 'false|snapshot-probe-error|0|2|2|probe transport failed'
-    },
-    {
-      name: 'browserless snapshot edge reuses the first newer response for one safety evaluation',
-      got: () => (async () => {
+      }, 'false|snapshot-probe-error|0|2|2|probe transport failed'),
+    deferredCase('browserless snapshot edge reuses the first newer response for one safety evaluation',
+      async () => {
         let nowMs = Date.parse('2026-07-16T01:00:00.000Z');
         let calls = 0;
         const ticks = [100, 100, 101];
@@ -7505,7 +7189,7 @@ async function runSelfTest() {
             const tick = ticks[calls++];
             return fakeResponseForTest({
               status: 200,
-              body: { type: 'snapshot', tick, entities: [], bullets: [], coin_drops: [], messages: [] }
+              body: testSnapshot(tick, [])
             });
           }
         });
@@ -7521,12 +7205,9 @@ async function runSelfTest() {
           published[0]?.reason,
           progress.join(',')
         ].join('|');
-      })(),
-      want: 'true|safe|3|3|1|100|101|1|safe|baseline,probe,detected'
-    },
-    {
-      name: 'browserless snapshot edge publishes unsafe checks and retains the single-blocker hold',
-      got: () => (async () => {
+      }, 'true|safe|3|3|1|100|101|1|safe|baseline,probe,detected'),
+    deferredCase('browserless snapshot edge publishes unsafe checks and retains the single-blocker hold',
+      async () => {
         let nowMs = Date.parse('2026-08-02T02:30:00.000Z');
         let tick = 100;
         let calls = 0;
@@ -7570,10 +7251,7 @@ async function runSelfTest() {
             calls += 1;
             return fakeResponseForTest({
               status: 200,
-              body: {
-                type: 'snapshot',
-                tick: tick++,
-                entities: [{
+              body: testSnapshot(tick++, [{
                   user_id: 8,
                   name: 'known-damager',
                   x: 100,
@@ -7584,11 +7262,7 @@ async function runSelfTest() {
                   life: 'Alive',
                   stamina_5s_remaining_milli: 10000,
                   stamina_5s_limit_milli: 10000
-                }],
-                bullets: [],
-                coin_drops: [],
-                messages: []
-              }
+                }])
             });
           }
         });
@@ -7609,12 +7283,10 @@ async function runSelfTest() {
           firstHold.firstBlockedAt === secondHold.firstBlockedAt,
           secondHold.resetReason
         ].join('|');
-      })(),
-      want: 'false|damage-actor-near-login-point|false|damage-actor-near-login-point|4|2|0|0|0|true|login-point-not-full-hp'
-    },
-    {
-      name: 'browserless snapshot edge publishes its terminal timeout result once',
-      got: () => (async () => {
+      },
+      'false|damage-actor-near-login-point|false|damage-actor-near-login-point|4|2|0|0|0|true|login-point-not-full-hp'),
+    deferredCase('browserless snapshot edge publishes its terminal timeout result once',
+      async () => {
         let nowMs = Date.parse('2026-08-02T02:30:00.000Z');
         let calls = 0;
         const published = [];
@@ -7638,7 +7310,7 @@ async function runSelfTest() {
             calls += 1;
             return fakeResponseForTest({
               status: 200,
-              body: { type: 'snapshot', tick: 100, entities: [], bullets: [], coin_drops: [], messages: [] }
+              body: testSnapshot(100, [])
             });
           }
         });
@@ -7650,12 +7322,9 @@ async function runSelfTest() {
           published.length,
           published[0]?.reason
         ].join('|');
-      })(),
-      want: 'false|snapshot-edge-timeout|3|3|1|snapshot-edge-timeout'
-    },
-    {
-      name: 'browserless snapshot edge treats newer self presence as immediate recovery evidence',
-      got: () => (async () => {
+      }, 'false|snapshot-edge-timeout|3|3|1|snapshot-edge-timeout'),
+    deferredCase('browserless snapshot edge treats newer self presence as immediate recovery evidence',
+      async () => {
         let nowMs = Date.parse('2026-07-16T01:00:00.000Z');
         let calls = 0;
         const result = await runPreLoginSnapshotSafety({
@@ -7684,24 +7353,14 @@ async function runSelfTest() {
             calls += 1;
             return fakeResponseForTest({
               status: 200,
-              body: {
-                type: 'snapshot',
-                tick: calls === 1 ? 100 : 101,
-                entities: calls === 1 ? [] : [{ user_id: 7, x: 0, y: 0, hp: 79, life: 'Alive', joined: 'InGame', current_join_mode: 'Active' }],
-                bullets: [],
-                coin_drops: [],
-                messages: []
-              }
+              body: testSnapshot(calls === 1 ? 100 : 101, calls === 1 ? [] : [{ user_id: 7, x: 0, y: 0, hp: 79, life: 'Alive', joined: 'InGame', current_join_mode: 'Active' }])
             });
           }
         });
         return [result.ok, result.reason, result.bypassedPreLoginSafety, calls, result.edge.safetyEvaluationCount].join('|');
-      })(),
-      want: 'true|self-present-reentry|true|2|1'
-    },
-    {
-      name: 'browserless confirmed leave quarantines cached self and requires a newer tick',
-      got: () => (async () => {
+      }, 'true|self-present-reentry|true|2|1'),
+    deferredCase('browserless confirmed leave quarantines cached self and requires a newer tick',
+      async () => {
         const baseMs = Date.parse('2026-07-14T01:00:00.000Z');
         const config = {
           gameOrigin: 'https://example.test',
@@ -7727,14 +7386,7 @@ async function runSelfTest() {
           now: () => nowMs,
           fetchWithTimeout: async () => fakeResponseForTest({
             status: 200,
-            body: {
-              type: 'snapshot',
-              tick,
-              entities: [{ user_id: 7, x: 0, y: 0, hp: 79, life: 'Alive', joined: 'InGame', current_join_mode: 'Active' }],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+            body: testSnapshot(tick, [{ user_id: 7, x: 0, y: 0, hp: 79, life: 'Alive', joined: 'InGame', current_join_mode: 'Active' }])
           })
         });
         const quarantined = await probe(baseMs + 10000, 101);
@@ -7750,12 +7402,10 @@ async function runSelfTest() {
           current.reason,
           current.response.summary.freshness.reason
         ].join('|');
-      })(),
-      want: 'false|confirmed-leave-snapshot-quarantine|false|stale-confirmed-leave-snapshot-tick|stale-confirmed-leave-snapshot-tick|true|self-present-reentry|fresh-after-confirmed-leave'
-    },
-    {
-      name: 'browserless confirmed leave accepts the next UTC+8 day tick reset',
-      got: () => (async () => {
+      },
+      'false|confirmed-leave-snapshot-quarantine|false|stale-confirmed-leave-snapshot-tick|stale-confirmed-leave-snapshot-tick|true|self-present-reentry|fresh-after-confirmed-leave'),
+    deferredCase('browserless confirmed leave accepts the next UTC+8 day tick reset',
+      async () => {
         const confirmedAtMs = Date.parse('2026-07-16T15:59:00.000Z');
         const observedAtMs = Date.parse('2026-07-16T16:01:00.000Z');
         const result = await runPreLoginSnapshotSafety({
@@ -7780,14 +7430,7 @@ async function runSelfTest() {
           now: () => observedAtMs,
           fetchWithTimeout: async () => fakeResponseForTest({
             status: 200,
-            body: {
-              type: 'snapshot',
-              tick: 8610,
-              entities: [],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+            body: testSnapshot(8610, [])
           })
         });
         return [
@@ -7797,23 +7440,17 @@ async function runSelfTest() {
           result.response.summary.freshness.reason,
           result.response.summary.freshness.latestKnownTick
         ].join('|');
-      })(),
-      want: 'true|safe|false|no-prior-tick|'
-    },
-    {
-      name: 'browserless websocket transport builds direct game URL',
-      got: buildWsUrl({
+      }, 'true|safe|false|no-prior-tick|'),
+    checkCase('browserless websocket transport builds direct game URL',
+      () => buildWsUrl({
         gameOrigin: 'https://grasp-rat-game.h-e.top',
         wsPath: '/ws',
         wsExtraQuery: 'compress=gzip%2Cdeflate&extra=1',
         userId: 42,
         sessionToken: 'tok en'
-      }),
-      want: 'wss://grasp-rat-game.h-e.top/ws?user_id=42&token=tok+en&compress=gzip%2Cdeflate&extra=1'
-    },
-    {
-      name: 'browserless http fetch binds local source IP through dispatcher',
-      got: () => (async () => {
+      }), 'wss://grasp-rat-game.h-e.top/ws?user_id=42&token=tok+en&compress=gzip%2Cdeflate&extra=1'),
+    deferredCase('browserless http fetch binds local source IP through dispatcher',
+      async () => {
         let sawDispatcher = false;
         const response = await browserlessFetchWithTimeout('https://grasp-rat-game.h-e.top/', {
           localAddress: '10.0.0.101',
@@ -7824,12 +7461,9 @@ async function runSelfTest() {
           }
         });
         return [response.ok, sawDispatcher].join('|');
-      })(),
-      want: 'true|true'
-    },
-    {
-      name: 'browserless websocket transport opens dispatches and sends narrow commands',
-      got: () => (async () => {
+      }, 'true|true'),
+    deferredCase('browserless websocket transport opens dispatches and sends narrow commands',
+      async () => {
         const fake = createFakeWebSocketRuntimeForTest();
         const events = [];
         const messages = [];
@@ -7862,12 +7496,10 @@ async function runSelfTest() {
           sent.join(','),
           socket.options.localAddress
         ].join('|');
-      })(),
-      want: 'start:fake:true,open:fake,close:1000:done:true|frame-1|vel 1 -1,vel 1 -1,shoot 2 3 4 5|vel 1 -1,vel 1 -1,shoot 2 3 4 5|10.0.0.101'
-    },
-    {
-      name: 'browserless websocket transport times out unopened sockets',
-      got: () => (async () => {
+      },
+      'start:fake:true,open:fake,close:1000:done:true|frame-1|vel 1 -1,vel 1 -1,shoot 2 3 4 5|vel 1 -1,vel 1 -1,shoot 2 3 4 5|10.0.0.101'),
+    deferredCase('browserless websocket transport times out unopened sockets',
+      async () => {
         const fake = createFakeWebSocketRuntimeForTest();
         try {
           await openBrowserlessWs({
@@ -7885,12 +7517,9 @@ async function runSelfTest() {
             fake.instances[0]?.closed
           ].join('|');
         }
-      })(),
-      want: 'true|1|true'
-    },
-    {
-      name: 'browserless websocket transport rejects an already aborted connect without creating a socket',
-      got: () => (async () => {
+      }, 'true|1|true'),
+    deferredCase('browserless websocket transport rejects an already aborted connect without creating a socket',
+      async () => {
         const fake = createFakeWebSocketRuntimeForTest();
         const controller = new AbortController();
         controller.abort('leave-confirmed');
@@ -7912,12 +7541,9 @@ async function runSelfTest() {
             fake.instances.length
           ].join('|');
         }
-      })(),
-      want: 'true|AbortError|websocket-connect-aborted|0'
-    },
-    {
-      name: 'browserless websocket transport aborts a pending socket and blocks a late open event',
-      got: () => (async () => {
+      }, 'true|AbortError|websocket-connect-aborted|0'),
+    deferredCase('browserless websocket transport aborts a pending socket and blocks a late open event',
+      async () => {
         const fake = createFakeWebSocketRuntimeForTest();
         const controller = new AbortController();
         let openEvents = 0;
@@ -7964,12 +7590,9 @@ async function runSelfTest() {
           openEvents,
           abortedOpenEvents
         ].join('|');
-      })(),
-      want: 'true|false|2|true|0|1'
-    },
-    {
-      name: 'browserless websocket transport reports unexpected response details',
-      got: () => (async () => {
+      }, 'true|false|2|true|0|1'),
+    deferredCase('browserless websocket transport reports unexpected response details',
+      async () => {
         const fake = createFakeWebSocketRuntimeForTest();
         const openPromise = openBrowserlessWs({
           runtime: fake.runtime,
@@ -8000,12 +7623,9 @@ async function runSelfTest() {
             message.includes('join forbidden')
           ].join('|');
         }
-      })(),
-      want: 'true|true|true|true'
-    },
-    {
-      name: 'browserless frame stats aggregate decoded frame summaries',
-      got: (() => {
+      }, 'true|true|true|true'),
+    checkCase('browserless frame stats aggregate decoded frame summaries',
+      () => {
         const stats = createFrameStats(30000);
         updateFrameStats(stats, {
           at: '2026-07-08T00:00:00.000Z',
@@ -8055,22 +7675,14 @@ async function runSelfTest() {
           stats.keySetCounts['type,tick,entities,bullets'],
           stats.keySetCounts['type,tick,entities,bullets,coin_drops']
         ].join('|');
-      })(),
-      want: '3|2|2|1|1|1|10|12|5|3|1|1|1|1|1'
-    },
-    {
-      name: 'browserless state store ingests realtime pos authority',
-      got: (() => {
+      }, '3|2|2|1|1|1|10|12|5|3|1|1|1|1|1'),
+    checkCase('browserless state store ingests realtime pos authority',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7, now: () => 2000 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 11,
-          entities: [
+        store.ingestFrame(testPos(11, [
             { entity_id: 1, user_id: 7, name: 'self', x: '100', y: 200, hp: 90 },
             { entity_id: 2, user_id: 8, name: 'other', x: 300, y: 400, hp: 80 }
-          ],
-          bullets: [{ bullet_id: 9, owner_user_id: 8 }]
-        }, { receivedAtMs: 1000 });
+          ], [{ bullet_id: 9, owner_user_id: 8 }]), { receivedAtMs: 1000 });
         const realtime = store.getRealtimeState(1600);
         return [
           realtime.authority,
@@ -8082,16 +7694,13 @@ async function runSelfTest() {
           realtime.entities.length,
           realtime.bullets[0]?.authority
         ].join('|');
-      })(),
-      want: 'realtime|11|600|realtime|pos|100|2|realtime'
-    },
-    {
-      name: 'browserless shooting watermark uses one epoch-bound realtime slot across reset and day rotation',
-      got: (() => {
+      }, 'realtime|11|600|realtime|pos|100|2|realtime'),
+    checkCase('browserless shooting watermark uses one epoch-bound realtime slot across reset and day rotation',
+      () => {
         const firstDayMs = Date.parse('2026-10-18T12:00:00.000Z');
         const nextDayMs = Date.parse('2026-10-18T16:00:17.000Z');
         const store = createBrowserlessStateStore({ userId: 7, now: () => firstDayMs });
-        store.ingestFrame({ type: 'pos', tick: 100, entities: [], bullets: [] }, {
+        store.ingestFrame(testPos(100, []), {
           receivedAtMs: firstDayMs
         });
         const firstEpoch = store.getShootingFrameState().epoch;
@@ -8103,11 +7712,11 @@ async function runSelfTest() {
         });
         store.reset({ userId: 7, reason: 'session-restart' });
         const afterReset = store.getShootingFrameState();
-        store.ingestFrame({ type: 'pos', tick: 100, entities: [], bullets: [] }, {
+        store.ingestFrame(testPos(100, []), {
           receivedAtMs: firstDayMs + 100
         });
         const duplicateTick = store.getShootingFrameState();
-        store.ingestFrame({ type: 'pos', tick: 110, entities: [], bullets: [] }, {
+        store.ingestFrame(testPos(110, []), {
           receivedAtMs: firstDayMs + 600
         });
         const secondClaim = store.tryClaimShootSlot({
@@ -8128,7 +7737,7 @@ async function runSelfTest() {
           atMs: firstDayMs
         });
         const oldEpoch = afterSnapshot.epoch;
-        store.ingestFrame({ type: 'pos', tick: 110, entities: [], bullets: [] }, {
+        store.ingestFrame(testPos(110, []), {
           receivedAtMs: nextDayMs
         });
         const rotated = store.getShootingFrameState();
@@ -8138,22 +7747,22 @@ async function runSelfTest() {
           gridStep: 10,
           atMs: nextDayMs + 50
         });
-        store.ingestFrame({ type: 'pos', tick: 1719423, entities: [], bullets: [] }, {
+        store.ingestFrame(testPos(1719423, []), {
           receivedAtMs: nextDayMs + 100
         });
         const afterLateTick = store.getShootingFrameState();
-        store.ingestFrame({ type: 'pos', tick: 120, entities: [], bullets: [] }, {
+        store.ingestFrame(testPos(120, []), {
           receivedAtMs: nextDayMs + 500
         });
         const afterReconnect = store.getShootingFrameState();
         const invalidStore = createBrowserlessStateStore({ userId: 7 });
         for (const tick of [0, -1, 1.5, null]) {
-          invalidStore.ingestFrame({ type: 'pos', tick, entities: [], bullets: [] }, {
+          invalidStore.ingestFrame(testPos(tick, []), {
             receivedAtMs: firstDayMs + 50
           });
         }
         const invalidWatermark = invalidStore.getShootingFrameState();
-        invalidStore.ingestFrame({ type: 'pos', tick: 100, entities: [], bullets: [] }, {
+        invalidStore.ingestFrame(testPos(100, []), {
           receivedAtMs: firstDayMs + 100
         });
         const recoveredWatermark = invalidStore.getShootingFrameState();
@@ -8181,16 +7790,14 @@ async function runSelfTest() {
           recoveredWatermark.tick,
           recoveredWatermark.observationCount
         ].join('|');
-      })(),
-      want: 'true|true|100|100|1|true|110|110|missing-realtime-watermark||false|110|true|110|110|true|120|true||0|100|1'
-    },
-    {
-      name: 'browserless canary session stores can share one process shooting watermark',
-      got: (() => {
+      },
+      'true|true|100|100|1|true|110|110|missing-realtime-watermark||false|110|true|110|110|true|120|true||0|100|1'),
+    checkCase('browserless canary session stores can share one process shooting watermark',
+      () => {
         const atMs = Date.parse('2026-10-18T12:00:00.000Z');
         const sharedFrame = createTickGridShootingState();
         const first = createBrowserlessStateStore({ userId: 7, now: () => atMs, shootingFrame: sharedFrame });
-        first.ingestFrame({ type: 'pos', tick: 100, entities: [], bullets: [] }, { receivedAtMs: atMs });
+        first.ingestFrame(testPos(100, []), { receivedAtMs: atMs });
         const epoch = first.getShootingFrameState().epoch;
         const firstClaim = first.tryClaimShootSlot({
           decisionEpoch: epoch,
@@ -8203,7 +7810,7 @@ async function runSelfTest() {
           now: () => atMs + 50,
           shootingFrame: sharedFrame
         });
-        second.ingestFrame({ type: 'pos', tick: 100, entities: [], bullets: [] }, {
+        second.ingestFrame(testPos(100, []), {
           receivedAtMs: atMs + 50
         });
         const afterSecondIngest = second.getShootingFrameState();
@@ -8220,12 +7827,9 @@ async function runSelfTest() {
           afterSecondIngest.lastClaimedTick,
           duplicate.reason
         ].join('|');
-      })(),
-      want: 'true|true|100|100|frame-slot-already-consumed'
-    },
-    {
-      name: 'browserless state store realtime object reuse matches isolated normalization',
-      got: (() => {
+      }, 'true|true|100|100|frame-slot-already-consumed'),
+    checkCase('browserless state store realtime object reuse matches isolated normalization',
+      () => {
         const sourceFrame = {
           type: 'pos',
           tick: 12,
@@ -8257,12 +7861,9 @@ async function runSelfTest() {
           reusedFrame.coin_drops[0].amount,
           JSON.stringify(isolated) === JSON.stringify(reused)
         ].join('|');
-      })(),
-      want: 'false|true|false|realtime|1|2|true'
-    },
-    {
-      name: 'browserless bullet collision requires finite reachable lifetime',
-      got: (() => {
+      }, 'false|true|false|realtime|1|2|true'),
+    checkCase('browserless bullet collision requires finite reachable lifetime',
+      () => {
         const self = { user_id: 7, x: 0, y: 0 };
         const normalize = (startX, bulletId) => normalizeCombatBullet({
           bullet_id: bulletId,
@@ -8320,19 +7921,12 @@ async function runSelfTest() {
           farCombat.target === null,
           farCombat.candidates.length
         ].join('|');
-      })(),
-      want: '0|500|30|||30|true|0'
-    },
-    {
-      name: 'browserless state store derives bounded bullet trajectory uncertainty and expires history',
-      got: (() => {
+      }, '0|500|30|||30|true|0'),
+    checkCase('browserless state store derives bounded bullet trajectory uncertainty and expires history',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         for (let index = 0; index < 3; index += 1) {
-          store.ingestFrame({
-            type: 'pos',
-            tick: 100 + index,
-            entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100 }],
-            bullets: [{
+          store.ingestFrame(testPos(100 + index, [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100 }], [{
               bullet_id: 90,
               owner_user_id: 8,
               x: index * 500,
@@ -8340,15 +7934,10 @@ async function runSelfTest() {
               dir_x: 1,
               dir_y: 0,
               speed_per_tick: 500
-            }]
-          }, { receivedAtMs: 1000 + index * 50 });
+            }]), { receivedAtMs: 1000 + index * 50 });
         }
         const stable = store.getRealtimeState(1200);
-        store.ingestFrame({
-          type: 'pos',
-          tick: 200,
-          entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100 }],
-          bullets: [{
+        store.ingestFrame(testPos(200, [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100 }], [{
             bullet_id: 90,
             owner_user_id: 8,
             x: 5000,
@@ -8356,8 +7945,7 @@ async function runSelfTest() {
             dir_x: 1,
             dir_y: 0,
             speed_per_tick: 500
-          }]
-        }, { receivedAtMs: 3201 });
+          }]), { receivedAtMs: 3201 });
         const expired = store.getRealtimeState(3201);
         return [
           stable.bullets[0]?.trajectoryObservationCount,
@@ -8369,19 +7957,11 @@ async function runSelfTest() {
           expired.bullets[0]?.trajectoryUncertaintyCm,
           expired.bullets[0]?.trajectoryConfidence
         ].join('|');
-      })(),
-      want: '3|0|180|explicit-bounded|false|1|180|insufficient-kinematics'
-    },
-    {
-      name: 'browserless state store keeps snapshot fallback out of combat state',
-      got: (() => {
+      }, '3|0|180|explicit-bounded|false|1|180|insufficient-kinematics'),
+    checkCase('browserless state store keeps snapshot fallback out of combat state',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 20,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 10, y: 20, hp: 80 }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
+        store.ingestFrame(testPos(20, [{ entity_id: 1, user_id: 7, name: 'self', x: 10, y: 20, hp: 80 }]), { receivedAtMs: 1000 });
         store.ingestFrame({
           type: 'snapshot',
           tick: 21,
@@ -8407,12 +7987,9 @@ async function runSelfTest() {
           fallback.counts.totalEntities,
           fallback.frameAgeMs
         ].join('|');
-      })(),
-      want: '10|realtime|false|false|999|snapshot|snapshot|1001|300'
-    },
-    {
-      name: 'browserless state store records shoot acknowledgements and frame ages',
-      got: (() => {
+      }, '10|realtime|false|false|999|snapshot|snapshot|1001|300'),
+    checkCase('browserless state store records shoot acknowledgements and frame ages',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'shoot_ok',
@@ -8438,16 +8015,13 @@ async function runSelfTest() {
           command.shooting.shooterOrigin.sampleCount,
           store.getState(2600).frameCounts.shoot_ok
         ].join('|');
-      })(),
-      want: 'realtime|shoot_ok|44|14500|600|600|0|1'
-    },
-    {
-      name: 'browserless state store matches confirmed shots and derives rolling execution delay',
-      got: (() => {
+      }, 'realtime|shoot_ok|44|14500|600|600|0|1'),
+    checkCase('browserless state store matches confirmed shots and derives rolling execution delay',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7, now: () => 1000 });
         for (const [index, delay] of [5, 7, 9].entries()) {
           const observedTick = 100 + index * 10;
-          store.ingestFrame({ type: 'pos', tick: observedTick, entities: [], bullets: [] }, { receivedAtMs: 1000 + index * 100 });
+          store.ingestFrame(testPos(observedTick, []), { receivedAtMs: 1000 + index * 100 });
           store.recordShootRequest({
             commandId: index + 1,
             requestedAtMs: 1000 + index * 100,
@@ -8507,12 +8081,9 @@ async function runSelfTest() {
           afterTimeout.unackedShots,
           afterTimeout.pendingCount
         ].join('|');
-      })(),
-      want: '4|3|1|7|9|2|confirmed-shoot-rolling|5|5|0|1000|1800|1|0'
-    },
-    {
-      name: 'browserless state store keeps distinct AFK retry ACKs on their original requests',
-      got: (() => {
+      }, '4|3|1|7|9|2|confirmed-shoot-rolling|5|5|0|1000|1800|1|0'),
+    checkCase('browserless state store keeps distinct AFK retry ACKs on their original requests',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.recordShootRequest({
           commandId: 1,
@@ -8568,12 +8139,9 @@ async function runSelfTest() {
           lateAck.shooting.unackedShots,
           lateAck.shooting.acceptedShots
         ].join('|');
-      })(),
-      want: '2|shot-b|false|0|1|1|shot-a|true|1|0|2'
-    },
-    {
-      name: 'browserless completion learning persistently downweights repeated failure and preserves success',
-      got: (() => {
+      }, '2|shot-b|false|0|1|1|shot-a|true|1|0|2'),
+    checkCase('browserless completion learning persistently downweights repeated failure and preserves success',
+      () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-completion-'));
         const file = path.join(dir, 'combat-learning.json');
         fs.writeFileSync(file, JSON.stringify({
@@ -8693,20 +8261,15 @@ async function runSelfTest() {
           Object.keys(reloaded.strategyLearning() || {}).sort().join(','),
           reloaded.status().schemaVersion
         ].join('|');
-      })(),
-      want: 'true|true|1|0|0|failed-renamed|1970-01-01T00:00:09.000Z|6|hitRateByModeDistance,modeMetrics,routeAimFeedback,routeTransitions|true|true|true|true|true|true|true|true|true|true|true|stable-user-completion-history|12|true|true|5|true|true|2|hitRateByModeDistance,modeMetrics,routeAimFeedback,routeTransitions|3'
-    },
-    {
-      name: 'browserless runtime revision resolves directly from Git metadata without repository trust',
-      got: (() => {
+      },
+      'true|true|1|0|0|failed-renamed|1970-01-01T00:00:09.000Z|6|hitRateByModeDistance,modeMetrics,routeAimFeedback,routeTransitions|true|true|true|true|true|true|true|true|true|true|true|stable-user-completion-history|12|true|true|5|true|true|2|hitRateByModeDistance,modeMetrics,routeAimFeedback,routeTransitions|3'),
+    checkCase('browserless runtime revision resolves directly from Git metadata without repository trust',
+      () => {
         const resolved = resolveRepositoryRevision({ root: path.resolve(__dirname, '../..') });
         return [resolved.revision !== 'unknown', resolved.revision.length, resolved.source, resolved.error].join('|');
-      })(),
-      want: 'true|12|git-metadata|'
-    },
-    {
-      name: 'browserless active completion probability is neutral for profit scoring',
-      got: (() => {
+      }, 'true|12|git-metadata|'),
+    checkCase('browserless active completion probability is neutral for profit scoring',
+      () => {
         const tracker = { probability: () => ({ probability: 0.6, source: 'test-history' }) };
         const target = { active: true, user_id: 8, hp: 50, drop: 100, distance: 6000 };
         const favorable = activeTargetCompletionEstimate(target, {
@@ -8743,12 +8306,9 @@ async function runSelfTest() {
           favorable.source,
           risky.source
         ].join('|');
-      })(),
-      want: 'true|true|true|1|1|true|active-target-raw-drop|active-target-raw-drop'
-    },
-    {
-      name: 'browserless state store keeps realtime coin drops out of combat selector',
-      got: (() => {
+      }, 'true|true|true|1|1|true|active-target-raw-drop|active-target-raw-drop'),
+    checkCase('browserless state store keeps realtime coin drops out of combat selector',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
@@ -8770,33 +8330,18 @@ async function runSelfTest() {
           diagnostics.lastRealtimeCoinLikeFields.join(','),
           diagnostics.frameTypeKeySetCounts['pos|bullets,drops,entities,tick,type']
         ].join('|');
-      })(),
-      want: 'realtime|5|false|false|1|1|drops|1'
-    },
-    {
-      name: 'browserless decision adapter keeps combat on realtime authority',
-      got: (() => {
+      }, 'realtime|5|false|false|1|1|drops|1'),
+    checkCase('browserless decision adapter keeps combat on realtime authority',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 40,
-          entities: [
+        store.ingestFrame(testPos(40, [
             { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 },
             { entity_id: 2, user_id: 8, name: 'active', x: 900, y: 100, hp: 80, current_join_mode: 'Active', firing: true, drop: 6 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 41,
-          entities: [
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(41, [
             { entity_id: 1, user_id: 7, name: 'self', x: 9999, y: 9999, hp: 90 },
             { entity_id: 3, user_id: 9, name: 'snapshot-only-active', x: 120, y: 120, hp: 80, current_join_mode: 'Active', firing: true, drop: 100 }
-          ],
-          bullets: [],
-          coin_drops: [{ drop_id: 5, amount: 20, x: 130, y: 100 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
+          ], [{ drop_id: 5, amount: 20, x: 130, y: 100 }]), { receivedAtMs: 1100 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, { nowMs: 1200 });
         return [
           decision.kind,
@@ -8808,26 +8353,15 @@ async function runSelfTest() {
           decision.input.dataGaps.includes('snapshot-coin-fallback-only'),
           decision.input.dataGaps.includes('snapshot-fallback-blocked:active-threat-visible')
         ].join('|');
-      })(),
-      want: 'combat-candidate|combat|8|realtime|false|100|true|true'
-    },
-    {
-      name: 'browserless decision adapter enriches missing self stamina from fresh snapshot',
-      got: (() => {
+      }, 'combat-candidate|combat|8|realtime|false|100|true|true'),
+    checkCase('browserless decision adapter enriches missing self stamina from fresh snapshot',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 42,
-          entities: [
+        store.ingestFrame(testPos(42, [
             { entity_id: 1, user_id: 7, x: 100, y: 100, hp: 71, life: 'Alive' },
             { entity_id: 2, user_id: 8, x: 8000, y: 100, hp: 100, life: 'Alive' }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 43,
-          entities: [{
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(43, [{
             entity_id: 1,
             user_id: 7,
             name: 'self-name',
@@ -8841,11 +8375,7 @@ async function runSelfTest() {
             stamina_5s_limit_milli: 10000,
             stamina_1h_limit_milli: 3000000,
             stamina_1d_limit_milli: 20000000
-          }],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 1100 });
+          }]), { receivedAtMs: 1100 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, { nowMs: 1200 });
         return [
           decision.input.self.x,
@@ -8862,25 +8392,14 @@ async function runSelfTest() {
           decision.input.stamina.staminaMetadataAuthority,
           decision.input.dataGaps.includes('self-stamina-from-snapshot')
         ].join('|');
-      })(),
-      want: '100|71|self-name|9000|10000|2500000|3000000|18000000|20000000|||snapshot|true'
-    },
-    {
-      name: 'browserless decision input enriches self Drop and label from fresh snapshot',
-      got: (() => {
+      }, '100|71|self-name|9000|10000|2500000|3000000|18000000|20000000|||snapshot|true'),
+    checkCase('browserless decision input enriches self Drop and label from fresh snapshot',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 44,
-          entities: [
+        store.ingestFrame(testPos(44, [
             { entity_id: 1, user_id: 7, x: 100, y: 100, hp: 88, life: 'Alive' }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 45,
-          entities: [{
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(45, [{
             entity_id: 1,
             user_id: 7,
             label: 'snapshot-self-label',
@@ -8888,11 +8407,7 @@ async function runSelfTest() {
             y: 100,
             hp: 88,
             death_drop_coins: 42
-          }],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 1100 });
+          }]), { receivedAtMs: 1100 });
         const input = buildBrowserlessStrategyInput(store.getState(1200), { nowMs: 1200 }, {});
         return [
           input.self.name,
@@ -8900,25 +8415,15 @@ async function runSelfTest() {
           input.self.death_drop_coins,
           input.self.selfMetadataAuthority
         ].join('|');
-      })(),
-      want: 'snapshot-self-label|42|42|snapshot'
-    },
-    {
-      name: 'browserless decision input keeps player label and snapshot Drop metadata',
-      got: (() => {
+      }, 'snapshot-self-label|42|42|snapshot'),
+    checkCase('browserless decision input keeps player label and snapshot Drop metadata',
+      () => {
         const state = {
           userId: 7,
-          realtime: {
-            tick: 46,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+          realtime: testRealtime(46, nativeSelfFixture(0, 0), [
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, label: 'target-label', x: 2000, y: 0, hp: 80, current_join_mode: 'None' }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
+            ], 100),
           fallback: {
             tick: 47,
             frameAgeMs: 100,
@@ -8937,25 +8442,15 @@ async function runSelfTest() {
           target?.death_drop_coins,
           target?.profitMetadataAuthority
         ].join('|');
-      })(),
-      want: 'target-label|12|12|snapshot'
-    },
-    {
-      name: 'browserless decision input preserves realtime Drop authority beside snapshot metadata',
-      got: (() => {
+      }, 'target-label|12|12|snapshot'),
+    checkCase('browserless decision input preserves realtime Drop authority beside snapshot metadata',
+      () => {
         const state = {
           userId: 7,
-          realtime: {
-            tick: 47,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+          realtime: testRealtime(47, nativeSelfFixture(0, 0), [
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, label: 'target-label', x: 2000, y: 0, hp: 80, drop: 12, current_join_mode: 'None' }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
+            ], 100),
           fallback: {
             tick: 48,
             frameAgeMs: 100,
@@ -8969,43 +8464,25 @@ async function runSelfTest() {
         const input = buildBrowserlessStrategyInput(state, { controlMode: 'profit-live', nowMs: 1200 }, {});
         const target = input.visibleTargets.find(entity => Number(entity.user_id) === 8);
         return [target?.drop, target?.dropAuthority, target?.profitMetadataAuthority].join('|');
-      })(),
-      want: '12|realtime|snapshot'
-    },
-    {
-      name: 'browserless decision input accepts a fresh zero-age realtime frame',
-      got: (() => {
+      }, '12|realtime|snapshot'),
+    checkCase('browserless decision input accepts a fresh zero-age realtime frame',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 48,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: 1200 });
+        store.ingestFrame(testPos(48, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }]), { receivedAtMs: 1200 });
         const input = buildBrowserlessStrategyInput(store.getState(1200), { nowMs: 1200 }, {});
         return [
           input.realtime.frameAgeMs,
           input.dataGaps.includes('unknown-realtime-frame-age')
         ].join('|');
-      })(),
-      want: '0|false'
-    },
-    {
-      name: 'browserless decision input fills missing player display name from fresh snapshot',
-      got: (() => {
+      }, '0|false'),
+    checkCase('browserless decision input fills missing player display name from fresh snapshot',
+      () => {
         const state = {
           userId: 7,
-          realtime: {
-            tick: 47,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+          realtime: testRealtime(47, nativeSelfFixture(0, 0), [
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, x: 2000, y: 0, hp: 80, current_join_mode: 'Passive' }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
+            ], 100),
           fallback: {
             tick: 48,
             frameAgeMs: 100,
@@ -9046,25 +8523,15 @@ async function runSelfTest() {
           row?.[3],
           row?.[10]
         ].join('|');
-      })(),
-      want: 'snapshot-target-label|snapshot|12|snapshot-target-label|snapshot-target-label|12|1'
-    },
-    {
-      name: 'browserless nearby players preserve snapshot stamina and invincibility metadata',
-      got: (() => {
+      }, 'snapshot-target-label|snapshot|12|snapshot-target-label|snapshot-target-label|12|1'),
+    checkCase('browserless nearby players preserve snapshot stamina and invincibility metadata',
+      () => {
         const state = {
           userId: 7,
-          realtime: {
-            tick: 48,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+          realtime: testRealtime(48, nativeSelfFixture(0, 0), [
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, label: 'meta-target', x: 1200, y: 0, hp: 80, firing: true }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
+            ], 100),
           fallback: {
             tick: 49,
             frameAgeMs: 100,
@@ -9108,36 +8575,13 @@ async function runSelfTest() {
           row?.[6],
           row?.[7]
         ].join('|');
-      })(),
-      want: 'flee|safety|avoid-invulnerable-target|8|true|1150|9600|true|protection-lease|9600|1150|1|Passive'
-    },
-    {
-      name: 'browserless invulnerability ticks use the 50ms server clock for early AFK approach and panel',
-      got: (() => {
+      }, 'flee|safety|avoid-invulnerable-target|8|true|1150|9600|true|protection-lease|9600|1150|1|Passive'),
+    checkCase('browserless invulnerability ticks use the 50ms server clock for early AFK approach and panel',
+      () => {
         const state = {
           userId: 7,
-          realtime: {
-            tick: 54,
-            frameAgeMs: 0,
-            self: fullStamina5s({
-              entity_id: 1,
-              user_id: 7,
-              name: 'self',
-              x: 0,
-              y: 0,
-              hp: 100,
-              max_hp: 100
-            }),
-            entities: [
-              fullStamina5s({
-                entity_id: 1,
-                user_id: 7,
-                name: 'self',
-                x: 0,
-                y: 0,
-                hp: 100,
-                max_hp: 100
-              }),
+          realtime: testRealtime(54, fullStamina5s(nativeSelfFixture(0, 0)), [
+              fullStamina5s(nativeSelfFixture(0, 0)),
               fullStamina5s({
                 entity_id: 2,
                 user_id: 2634,
@@ -9149,10 +8593,7 @@ async function runSelfTest() {
                 drop: 14,
                 invulnerable_remaining_ticks: 2400
               })
-            ],
-            bullets: [],
-            coinDrops: []
-          },
+            ]),
           fallback: { frameAgeMs: 0, entities: [], coinDrops: [], messages: [] }
         };
         const input = buildBrowserlessStrategyInput(state, {
@@ -9177,25 +8618,15 @@ async function runSelfTest() {
           decision.action.target?.userId,
           decision.action.target?.invulnerableRemainingMs
         ].join('|');
-      })(),
-      want: '120000|35000|profit-candidate|seek-enemy|2634|35000'
-    },
-    {
-      name: 'browserless raw camel invulnerability countdown converts once for target and nearby panel',
-      got: (() => {
+      }, '120000|35000|profit-candidate|seek-enemy|2634|35000'),
+    checkCase('browserless raw camel invulnerability countdown converts once for target and nearby panel',
+      () => {
         const state = {
           userId: 7,
-          realtime: {
-            tick: 52,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+          realtime: testRealtime(52, nativeSelfFixture(0, 0), [
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, label: 'raw-camel-target', x: 1200, y: 0, hp: 80, firing: true }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
+            ], 100),
           fallback: {
             tick: 53,
             frameAgeMs: 100,
@@ -9247,28 +8678,13 @@ async function runSelfTest() {
           canonical?.invulnerableRemainingMs,
           raw?.invulnerableRemainingMs
         ].join('|');
-      })(),
-      want: '94100|94100|94100|94200|94200'
-    },
-    {
-      name: 'browserless decision adapter emits snapshot fallback profit without commands',
-      got: (() => {
+      }, '94100|94100|94100|94200|94200'),
+    checkCase('browserless decision adapter emits snapshot fallback profit without commands',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({ userId: 7 });
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 50,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 51,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 6, amount: 4, x: 200, y: 100 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
+        store.ingestFrame(testPos(50, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(51, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }], [{ drop_id: 6, amount: 4, x: 200, y: 100 }]), { receivedAtMs: 1100 });
         const decision = adapter.decide(store.getState(1200), { nowMs: 1200 });
         return [
           decision.kind,
@@ -9279,24 +8695,13 @@ async function runSelfTest() {
           decision.dryRun,
           Object.prototype.hasOwnProperty.call(decision.action, 'command')
         ].join('|');
-      })(),
-      want: 'profit-candidate|coin|6|snapshot|100|true|false'
-    },
-    {
-      name: 'browserless decision summary distinguishes unknown self drop from zero',
-      got: (() => {
+      }, 'profit-candidate|coin|6|snapshot|100|true|false'),
+    checkCase('browserless decision summary distinguishes unknown self drop from zero',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({ userId: 7, controlMode: 'profit-live' });
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 50,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 51,
-          entities: [{
+        store.ingestFrame(testPos(50, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(51, [{
             entity_id: 1,
             user_id: 7,
             name: 'self',
@@ -9304,18 +8709,9 @@ async function runSelfTest() {
             y: 100,
             hp: 90,
             death_drop_coins: 1843
-          }],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 1100 });
+          }]), { receivedAtMs: 1100 });
         const known = adapter.decide(store.getState(1200), { nowMs: 1200 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 52,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }],
-          bullets: []
-        }, { receivedAtMs: 7200 });
+        store.ingestFrame(testPos(52, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }]), { receivedAtMs: 7200 });
         const unknown = adapter.decide(store.getState(7200), { nowMs: 7200 });
         return [
           known.input.self.drop,
@@ -9324,18 +8720,15 @@ async function runSelfTest() {
           unknown.input.self.dropKnown,
           unknown.input.dataGaps.includes('snapshot-fallback-blocked:snapshot-stale')
         ].join('|');
-      })(),
-      want: '1843|true|0|false|true'
-    },
-    {
-      name: 'browserless decision state survives consecutive decisions in one run',
-      got: (() => {
+      }, '1843|true|0|false|true'),
+    checkCase('browserless decision state survives consecutive decisions in one run',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({ userId: 7, controlMode: 'non-combat-profit' });
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 52,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
+          entities: [nativeSelfFixture(0, 0)],
           bullets: [],
           coin_drops: [{ drop_id: 'persist-coin', amount: 2, x: 1000, y: 0 }]
         }, { receivedAtMs: 1000 });
@@ -9352,19 +8745,16 @@ async function runSelfTest() {
           Object.prototype.hasOwnProperty.call(state, 'currentOpportunity'),
           state.opportunitySwitchLock !== null
         ].join('|');
-      })(),
-      want: 'persist-coin|persist-coin|persist-coin|persist-coin|persist-coin|true|true'
-    },
-    {
-      name: 'browserless decision state resets between adapter runs',
-      got: (() => {
+      }, 'persist-coin|persist-coin|persist-coin|persist-coin|persist-coin|true|true'),
+    checkCase('browserless decision state resets between adapter runs',
+      () => {
         const firstAdapter = createBrowserlessDecisionAdapter({ userId: 7, controlMode: 'non-combat-profit' });
         const secondAdapter = createBrowserlessDecisionAdapter({ userId: 7, controlMode: 'non-combat-profit' });
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 53,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
+          entities: [nativeSelfFixture(0, 0)],
           bullets: [],
           coin_drops: [{ drop_id: 'run-one-coin', amount: 2, x: 1000, y: 0 }]
         }, { receivedAtMs: 1000 });
@@ -9378,12 +8768,9 @@ async function runSelfTest() {
           secondState.fleeLock === null,
           secondState.returnBlockLock === null
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true'
-    },
-    {
-      name: 'browserless decision state summary is bounded and redacted',
-      got: (() => {
+      }, 'true|true|true|true|true'),
+    checkCase('browserless decision state summary is bounded and redacted',
+      () => {
         const state = createBrowserlessDecisionState();
         state.lastTarget = { userId: 9, name: 'target', sessionToken: 'target-secret-token' };
         state.attackHistory = Array.from({ length: 9 }, (_, index) => ({
@@ -9430,31 +8817,21 @@ async function runSelfTest() {
           text.includes('"sessionToken":"[redacted]"'),
           text.includes('"cookie":"[redacted]"')
         ].join('|');
-      })(),
-      want: '9|3|[redacted]|7|[redacted]|6|3|8|3|1|[redacted]|false|true|true'
-    },
-    {
-      name: 'browserless non-combat profit prefers realtime coin over snapshot and combat',
-      got: (() => {
+      }, '9|3|[redacted]|7|[redacted]|6|3|8|3|1|[redacted]|false|true|true'),
+    checkCase('browserless non-combat profit prefers realtime coin over snapshot and combat',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 55,
           entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, max_hp: 100 },
+            nativeSelfFixture(100, 100),
             { entity_id: 2, user_id: 8, name: 'active-far', x: 50000, y: 100, hp: 80, current_join_mode: 'Active', firing: true, drop: 20 }
           ],
           bullets: [],
           coin_drops: [{ drop_id: 'native-coin', amount: 2, x: 300, y: 100 }]
         }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 56,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'snapshot-coin', amount: 99, x: 120, y: 100 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
+        store.ingestFrame(testSnapshot(56, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }], [{ drop_id: 'snapshot-coin', amount: 99, x: 120, y: 100 }]), { receivedAtMs: 1100 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, {
           nowMs: 1200,
           controlMode: 'non-combat-profit'
@@ -9469,30 +8846,15 @@ async function runSelfTest() {
           decision.combat.target?.userId || '',
           decision.input.dataGaps.includes('snapshot-fallback-blocked:realtime-profit-present')
         ].join('|');
-      })(),
-      want: 'coin|profit|native-coin|realtime|true|realtime|8|true'
-    },
-    {
-      name: 'browserless non-combat profit blocks snapshot fallback near active threat',
-      got: (() => {
+      }, 'coin|profit|native-coin|realtime|true|realtime|8|true'),
+    checkCase('browserless non-combat profit blocks snapshot fallback near active threat',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 57,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(57, [
+            nativeSelfFixture(100, 100),
             { entity_id: 2, user_id: 8, name: 'active-near', x: 500, y: 100, hp: 80, current_join_mode: 'Active', firing: true, drop: 20 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 58,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'snapshot-coin', source_user_id: 10, system_spawned: false, amount: 99, x: 120, y: 100, created_tick: 58 }],
-          messages: [{ kind: 'kill', user_id: 7, target_user_id: 10, tick: 58 }]
-        }, { receivedAtMs: 1100 });
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(58, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90 }], [{ drop_id: 'snapshot-coin', source_user_id: 10, system_spawned: false, amount: 99, x: 120, y: 100, created_tick: 58 }], [{ kind: 'kill', user_id: 7, target_user_id: 10, tick: 58 }]), { receivedAtMs: 1100 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, {
           nowMs: 1200,
           controlMode: 'non-combat-profit'
@@ -9505,32 +8867,20 @@ async function runSelfTest() {
           decision.input.fallback.snapshotFallbackBlockedReasons.join(','),
           decision.combat.target.userId
         ].join('|');
-      })(),
-      want: 'profit-candidate|best-opportunity|none|false|active-threat-visible|8'
-    },
-    {
-      name: 'browserless profit live targets AFK but fights an active attacker when combat is enabled',
-      got: (() => {
+      }, 'profit-candidate|best-opportunity|none|false|active-threat-visible|8'),
+    checkCase('browserless profit live targets AFK but fights an active attacker when combat is enabled',
+      () => {
         const choose = entities => {
           const store = createBrowserlessStateStore({ userId: 7 });
-          store.ingestFrame({
-            type: 'pos',
-            tick: 59,
-            entities,
-            bullets: []
-          }, { receivedAtMs: 1000 });
-          return buildBrowserlessDecision(store.getState(1200), {}, {
-            nowMs: 1200,
-            controlMode: 'profit-live',
-            combatEnabled: true
-          });
+          store.ingestFrame(testPos(59, entities), { receivedAtMs: 1000 });
+          return buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         };
         const afkOnly = choose([
-          { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+          nativeSelfFixture(0, 0),
           fullStamina5s({ entity_id: 2, user_id: 8, name: 'afk', x: 1000, y: 0, hp: 80, current_join_mode: 'None', drop: 10 })
         ]);
         const activeVisible = choose([
-          { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+          nativeSelfFixture(0, 0),
           fullStamina5s({ entity_id: 2, user_id: 8, name: 'afk', x: 1000, y: 0, hp: 80, current_join_mode: 'None', drop: 10 }),
           { entity_id: 3, user_id: 9, name: 'active', x: 500, y: 0, hp: 80, current_join_mode: 'Active', firing: true, drop: 10 }
         ]);
@@ -9547,27 +8897,16 @@ async function runSelfTest() {
           activeVisible.action.target.userId,
           activeVisible.profit.best === null
         ].join('|');
-      })(),
-      want: 'profit-candidate|attack|enemy|8|false|combat-live|combat|combat-live-realtime||9|false'
-    },
-    {
-      name: 'browserless profit live rejects low-drop AFK targets by default',
-      got: (() => {
+      }, 'profit-candidate|attack|enemy|8|false|combat-live|combat|combat-live-realtime||9|false'),
+    checkCase('browserless profit live rejects low-drop AFK targets by default',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(59, [
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'low-drop-afk', x: 1000, y: 0, hp: 80, current_join_mode: 'None', drop: 1 }),
             fullStamina5s({ entity_id: 3, user_id: 9, name: 'min-drop-afk', x: 2000, y: 0, hp: 80, current_join_mode: 'None', drop: 3 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          ]), { receivedAtMs: 1000 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         const candidateIds = (decision.profit.candidates || []).map(item => String(item.id)).join(',');
         return [
           decision.kind,
@@ -9577,29 +8916,18 @@ async function runSelfTest() {
           candidateIds.includes('8'),
           candidateIds.includes('9')
         ].join('|');
-      })(),
-      want: 'profit-candidate|attack|9|3|false|true'
-    },
-    {
-      name: 'browserless nearby player rows expose decision AFK and low-drop full-stamina flags',
-      got: (() => {
+      }, 'profit-candidate|attack|9|3|false|true'),
+    checkCase('browserless nearby player rows expose decision AFK and low-drop full-stamina flags',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(59, [
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'good-afk', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 5 }),
             fullStamina5s({ entity_id: 3, user_id: 9, name: 'low-full', x: 2000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 1 }),
             { entity_id: 4, user_id: 10, name: 'unknown-stamina', x: 3000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 },
             { entity_id: 5, user_id: 11, x: 4000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          ]), { receivedAtMs: 1000 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         const rows = Object.fromEntries((decision.input.nearby.p || []).map(row => [row[0], row]));
         return [
           decision.action.target.userId,
@@ -9620,42 +8948,24 @@ async function runSelfTest() {
           String(decision.input.nearby.p || '').includes('#11'),
           rows['good-afk']?.length
         ].join('|');
-      })(),
-      want: '8|1|1|1|0|8|1|1|1|1|9|0|0|0|未知玩家|false|17'
-    },
-    {
-      name: 'browserless nearby player rows include all visible categories and fold only low-drop AFK',
-      got: (() => {
+      }, '8|1|1|1|0|8|1|1|1|1|9|0|0|0|未知玩家|false|17'),
+    checkCase('browserless nearby player rows include all visible categories and fold only low-drop AFK',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(60, [
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, x: 1000, y: 0, hp: 100, current_join_mode: 'Passive' },
             fullStamina5s({ entity_id: 3, user_id: 9, name: 'invulnerable-high', x: 2000, y: 0, hp: 100, current_join_mode: 'Passive', drop: 99, invulnerable_remaining_ms: 60000 }),
             fullStamina5s({ entity_id: 4, user_id: 10, name: 'active-low', x: 3000, y: 0, hp: 100, current_join_mode: 'Active', drop: 1 }, 7000),
             fullStamina5s({ entity_id: 5, user_id: 11, name: 'low-afk', x: 4000, y: 0, hp: 100, current_join_mode: 'Passive', drop: 1 }),
             { entity_id: 6, user_id: 12, x: 5000, y: 0, hp: 100, current_join_mode: 'Passive' },
             { entity_id: 7, user_id: 13, name: 'named-missing-drop', x: 6000, y: 0, hp: 100, current_join_mode: 'Passive' }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 61,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(61, [
+            nativeSelfFixture(0, 0),
             { entity_id: 22, user_id: 8, name: 'snapshot-zero', x: 1000, y: 0, hp: 100, current_join_mode: 'Passive', death_reward_preview: 0, death_drop_coins: 0 }
-          ],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          ]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         const rows = decision.input.nearby.p || [];
         const compactStatus = buildCompactBrowserlessStatus({
           session: { userId: 7, sessionToken: 'test-token' },
@@ -9680,27 +8990,16 @@ async function runSelfTest() {
           compactRows.some(row => row[0] === 'low-afk'),
           compactStatus.nearby.playerLowHiddenCount
         ].join('|');
-      })(),
-      want: '6|true|true|true|false|true|true|4|false|true|true|true|true|false|2'
-    },
-    {
-      name: 'browserless realtime Active players remain profit-eligible regardless of opponent stamina',
-      got: (() => {
+      }, '6|true|true|true|false|true|true|4|false|true|true|true|true|false|2'),
+    checkCase('browserless realtime Active players remain profit-eligible regardless of opponent stamina',
+      () => {
         const choose = target => {
           const store = createBrowserlessStateStore({ userId: 7 });
-          store.ingestFrame({
-            type: 'pos',
-            tick: 59,
-            entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+          store.ingestFrame(testPos(59, [
+              nativeSelfFixture(0, 0),
               target
-            ],
-            bullets: []
-          }, { receivedAtMs: 1000 });
-          return buildBrowserlessDecision(store.getState(1200), {}, {
-            nowMs: 1200,
-            controlMode: 'profit-live'
-          });
+            ]), { receivedAtMs: 1000 });
+          return buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         };
         const fullActive = choose(fullStamina5s({ entity_id: 2, user_id: 8, name: 'full-active', x: 1000, y: 0, hp: 80, current_join_mode: 'Active', drop: 20 }));
         const nonFullActive = choose(fullStamina5s({ entity_id: 2, user_id: 8, name: 'spent-active', x: 1000, y: 0, hp: 80, current_join_mode: 'Active', drop: 20 }, 5000));
@@ -9722,23 +9021,16 @@ async function runSelfTest() {
           fullActive.action.effectiveProfitReward?.expectedReward
             === nonFullActive.action.effectiveProfitReward?.expectedReward
         ].join('|');
-      })(),
-      want: 'profit-candidate|8|false||profit-candidate|profit|8|false|active-target-raw-drop|active-target-raw-drop|true'
-    },
-    {
-      name: 'browserless profit live skips whitelisted AFK targets',
-      got: (() => {
+      },
+      'profit-candidate|8|false||profit-candidate|profit|8|false|active-target-raw-drop|active-target-raw-drop|true'),
+    checkCase('browserless profit live skips whitelisted AFK targets',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(59, [
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'protected', x: 1000, y: 0, hp: 80, current_join_mode: 'None', drop: 99 }),
             fullStamina5s({ entity_id: 3, user_id: 9, name: 'allowed', x: 2000, y: 0, hp: 80, current_join_mode: 'None', drop: 3 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
+          ]), { receivedAtMs: 1000 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, {
           nowMs: 1200,
           controlMode: 'profit-live',
@@ -9754,18 +9046,15 @@ async function runSelfTest() {
           candidateIds.includes('9'),
           decision.input.dataGaps.includes('whitelisted-target-visible')
         ].join('|');
-      })(),
-      want: 'profit-candidate|attack|9|allowed|false|true|true'
-    },
-    {
-      name: 'browserless opportunistic shot ignores whitelisted AFK targets',
-      got: (() => {
+      }, 'profit-candidate|attack|9|allowed|false|true|true'),
+    checkCase('browserless opportunistic shot ignores whitelisted AFK targets',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 59,
           entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'protected', x: 1000, y: 0, hp: 80, current_join_mode: 'None', drop: 99 })
           ],
           bullets: [],
@@ -9785,19 +9074,16 @@ async function runSelfTest() {
           decision.action.opportunisticShot === undefined,
           decision.input.dataGaps.includes('whitelisted-target-visible')
         ].join('|');
-      })(),
-      want: 'profit-candidate|seek-coin|coin-a|true|true'
-    },
-    {
-      name: 'browserless combat selector admits a firing whitelisted target only as secondary',
-      got: (() => {
+      }, 'profit-candidate|seek-coin|coin-a|true|true'),
+    checkCase('browserless combat selector admits a firing whitelisted target only as secondary',
+      () => {
         const combat = buildBrowserlessCombatDryRun({
           userId: 7,
           realtime: {
             tick: 59,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(0, 0),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, name: 'protected', x: 1000, y: 0, hp: 80, current_join_mode: 'Active', firing: true, drop: 99 }
             ],
             bullets: []
@@ -9817,28 +9103,21 @@ async function runSelfTest() {
           combat.shooting.finalFireBlocker,
           combat.dataGaps.includes('missing-self-or-target')
         ].join('|');
-      })(),
-      want: 'secondary|true|1|false|secondary:secondary-five-second-shot-quota|false'
-    },
-    {
-      name: 'browserless out-of-range recent activity blocks just-stopped AFK profit target',
-      got: (() => {
+      }, 'secondary|true|1|false|secondary:secondary-five-second-shot-quota|false'),
+    checkCase('browserless out-of-range recent activity blocks just-stopped AFK profit target',
+      () => {
         const stateful = {};
-        const makeState = (x, stamina5s, tick) => ({
-          userId: 7,
-          realtime: {
+        const makeState = (x, stamina5s, tick) => (testPlayerState({
             tick,
             frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(0, 0),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, name: 'just-stopped', x, y: 0, hp: 80, current_join_mode: 'None', drop: 20, stamina_5s_remaining_milli: stamina5s }
             ],
             bullets: [],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        });
+          }));
         const options = {
           controlMode: 'profit-live',
           attackRange: 5000,
@@ -9857,28 +9136,21 @@ async function runSelfTest() {
           stateful.seenEntities['8'].activityAt,
           stateful.seenEntities['8'].movedAt
         ].join('|');
-      })(),
-      want: 'wait|no-profitable-candidate|true|true|1500|1500'
-    },
-    {
-      name: 'browserless out-of-range recent stamina drop blocks AFK profit target',
-      got: (() => {
+      }, 'wait|no-profitable-candidate|true|true|1500|1500'),
+    checkCase('browserless out-of-range recent stamina drop blocks AFK profit target',
+      () => {
         const stateful = {};
-        const makeState = (stamina5s, tick) => ({
-          userId: 7,
-          realtime: {
+        const makeState = (stamina5s, tick) => (testPlayerState({
             tick,
             frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(0, 0),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, name: 'spent-stamina', x: 8000, y: 0, hp: 80, current_join_mode: 'None', drop: 20, stamina_5s_remaining_milli: stamina5s }
             ],
             bullets: [],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        });
+          }));
         const options = {
           controlMode: 'profit-live',
           attackRange: 5000,
@@ -9894,28 +9166,21 @@ async function runSelfTest() {
           decision.input.dataGaps.includes('recently-active-target-visible'),
           stateful.seenEntities['8'].activityAt
         ].join('|');
-      })(),
-      want: 'wait|no-profitable-candidate|true|true|2500'
-    },
-    {
-      name: 'browserless in-range full-stamina target remains AFK after recent stamina drop',
-      got: (() => {
+      }, 'wait|no-profitable-candidate|true|true|2500'),
+    checkCase('browserless in-range full-stamina target remains AFK after recent stamina drop',
+      () => {
         const stateful = {};
-        const makeState = (stamina5s, tick) => ({
-          userId: 7,
-          realtime: {
+        const makeState = (stamina5s, tick) => (testPlayerState({
             tick,
             frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(0, 0),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, name: 'spent-in-range', x: 1000, y: 0, hp: 80, current_join_mode: 'None', drop: 20, stamina_5s_remaining_milli: stamina5s }
             ],
             bullets: [],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        });
+          }));
         const options = {
           controlMode: 'profit-live',
           attackRange: 5000,
@@ -9933,29 +9198,22 @@ async function runSelfTest() {
           row?.[10],
           decision.input.dataGaps.includes('recently-active-target-visible')
         ].join('|');
-      })(),
-      want: 'profit-candidate|attack|8|1|1|true'
-    },
-    {
-      name: 'browserless recent actual AFK shot keeps a non-full in-range target over distant profit',
-      got: (() => {
+      }, 'profit-candidate|attack|8|1|1|true'),
+    checkCase('browserless recent actual AFK shot keeps a non-full in-range target over distant profit',
+      () => {
         const stateful = {};
-        const makeState = (targetStamina, targetHp, tick) => ({
-          userId: 7,
-          realtime: {
+        const makeState = (targetStamina, targetHp, tick) => (testPlayerState({
             tick,
             frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(0, 0),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, name: 'engaged-drop-28', x: 7000, y: 0, hp: targetHp, current_join_mode: 'None', drop: 28, stamina_5s_remaining_milli: targetStamina },
               { entity_id: 3, user_id: 9, name: 'distant-drop-8', x: 34400, y: 0, hp: 100, current_join_mode: 'None', drop: 8, stamina_5s_remaining_milli: 10000 }
             ],
             bullets: [],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        });
+          }));
         const options = {
           controlMode: 'profit-live',
           attackRange: 14500,
@@ -9977,28 +9235,14 @@ async function runSelfTest() {
           continued.action.target.afkAttackContinuation?.source,
           released.action.target.userId
         ].join('|');
-      })(),
-      want: '8|8|52|recent-actual-shot|9'
-    },
-    {
-      name: 'browserless AFK display stays white until sixty seconds without activity',
-      got: (() => {
+      }, '8|8|52|recent-actual-shot|9'),
+    checkCase('browserless AFK display stays white until sixty seconds without activity',
+      () => {
         const stateful = {};
-        const makeState = (x, tick) => ({
-          userId: 7,
-          realtime: {
-            tick,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        const makeState = (x, tick) => (testPlayerState(testRealtime(tick, nativeSelfFixture(0, 0), [
+              nativeSelfFixture(0, 0),
               fullStamina5s({ entity_id: 2, user_id: 8, name: 'afk-color', x, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 })
-            ],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        });
+            ], 100)));
         const options = {
           controlMode: 'profit-live',
           attackRange: 5000,
@@ -10024,20 +9268,11 @@ async function runSelfTest() {
           greenRow?.[11],
           greenRow?.[12]
         ].join('|');
-      })(),
-      want: 'attack|8|1|0|0|attack|8|1|1|0'
-    },
-    {
-      name: 'browserless profit admits invulnerable AFK regardless of protection remaining',
-      got: (() => {
-        const choose = (distance, remainingMs) => buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+      }, 'attack|8|1|0|0|attack|8|1|1|0'),
+    checkCase('browserless profit admits invulnerable AFK regardless of protection remaining',
+      () => {
+        const choose = (distance, remainingMs) => buildBrowserlessDecision(testPlayerState(testRealtime(60, nativeSelfFixture(0, 0), [
+              nativeSelfFixture(0, 0),
               fullStamina5s({
                 entity_id: 2,
                 user_id: 8,
@@ -10049,12 +9284,7 @@ async function runSelfTest() {
                 drop: 20,
                 invulnerable_remaining_ms: remainingMs
               })
-            ],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ], 100)), {}, {
           nowMs: 1200,
           controlMode: 'profit-live',
           attackRange: 14500,
@@ -10074,28 +9304,21 @@ async function runSelfTest() {
           alreadyClose.kind,
           alreadyClose.profit.best === null
         ].join('|');
-      })(),
-      want: 'profit-candidate|seek-enemy|8|true|5833|profit-candidate|false|profit-candidate|false'
-    },
-    {
-      name: 'browserless just-seen out-of-range full-stamina AFK target is selectable',
-      got: (() => {
+      }, 'profit-candidate|seek-enemy|8|true|5833|profit-candidate|false|profit-candidate|false'),
+    checkCase('browserless just-seen out-of-range full-stamina AFK target is selectable',
+      () => {
         const stateful = {};
-        const makeState = tick => ({
-          userId: 7,
-          realtime: {
+        const makeState = tick => (testPlayerState({
             tick,
             frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(0, 0),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, name: 'new-full-afk', x: 8000, y: 0, hp: 80, current_join_mode: 'None', drop: 20, stamina_5s_remaining_milli: 10000 }
             ],
             bullets: [],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        });
+          }));
         const options = {
           controlMode: 'profit-live',
           attackRange: 5000,
@@ -10113,28 +9336,21 @@ async function runSelfTest() {
           stateful.opportunityAfkStamina['8'].cooldownUntil,
           decision.input.dataGaps.includes('afk-stamina-cooldown-target-visible')
         ].join('|');
-      })(),
-      want: 'profit-candidate|seek-enemy|8|1|0|false'
-    },
-    {
-      name: 'browserless recent non-full stamina blocks out-of-range AFK after refill',
-      got: (() => {
+      }, 'profit-candidate|seek-enemy|8|1|0|false'),
+    checkCase('browserless recent non-full stamina blocks out-of-range AFK after refill',
+      () => {
         const stateful = {};
-        const makeState = (stamina5s, tick) => ({
-          userId: 7,
-          realtime: {
+        const makeState = (stamina5s, tick) => (testPlayerState({
             tick,
             frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(0, 0),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, name: 'far-spent-stamina', x: 8000, y: 0, hp: 80, current_join_mode: 'None', drop: 20, stamina_5s_remaining_milli: stamina5s }
             ],
             bullets: [],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        });
+          }));
         const options = {
           controlMode: 'profit-live',
           attackRange: 5000,
@@ -10161,28 +9377,21 @@ async function runSelfTest() {
           eligible.action?.target?.userId,
           eligibleRow?.[10]
         ].join('|');
-      })(),
-      want: 'wait|no-profitable-candidate|true|0|58500|61000|true|false|seek-enemy|8|1'
-    },
-    {
-      name: 'browserless recent active non-full stamina blocks after refill idle',
-      got: (() => {
+      }, 'wait|no-profitable-candidate|true|0|58500|61000|true|false|seek-enemy|8|1'),
+    checkCase('browserless recent active non-full stamina blocks after refill idle',
+      () => {
         const stateful = {};
-        const makeState = (stamina5s, mode, tick) => ({
-          userId: 7,
-          realtime: {
+        const makeState = (stamina5s, mode, tick) => (testPlayerState({
             tick,
             frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(0, 0),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, name: 'just-refilled', x: 8000, y: 0, hp: 80, current_join_mode: mode, drop: 20, stamina_5s_remaining_milli: stamina5s }
             ],
             bullets: [],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        });
+          }));
         const options = {
           controlMode: 'profit-live',
           attackRange: 5000,
@@ -10202,12 +9411,9 @@ async function runSelfTest() {
           stateful.opportunityAfkStamina['8'].cooldownUntil - 2500,
           blocked.input.dataGaps.includes('afk-stamina-cooldown-target-visible')
         ].join('|');
-      })(),
-      want: 'wait|no-profitable-candidate|true|1|0|58500|true'
-    },
-    {
-      name: 'browserless dynamic profit threshold preserves realtime safety decisions',
-      got: (() => {
+      }, 'wait|no-profitable-candidate|true|1|0|58500|true'),
+    checkCase('browserless dynamic profit threshold preserves realtime safety decisions',
+      () => {
         const nowMs = Date.parse('2026-07-12T00:00:00.000Z');
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
@@ -10219,21 +9425,14 @@ async function runSelfTest() {
           bullets: [{ bullet_id: 1, owner_user_id: 8, start_x: 5000, start_y: 0, target_x: 0, target_y: 0, speed_per_tick: 500, created_tick: 54, expire_tick: 84 }],
           coin_drops: [{ drop_id: 'low-combat-coin', amount: 1, x: 11000, y: 0 }]
         }, { receivedAtMs: nowMs });
-        store.ingestFrame({
-          type: 'snapshot', tick: 55,
-          entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }],
-          bullets: [], coin_drops: [], messages: []
-        }, { receivedAtMs: nowMs + 10 });
+        store.ingestFrame(testSnapshot(55, [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }]), { receivedAtMs: nowMs + 10 });
         const state = store.getState(nowMs + 20);
         const disabled = buildBrowserlessDecision(state, {}, { nowMs, controlMode: 'profit-live', combatEnabled: true, dynamicProfitThresholdEnabled: false });
         const active = buildBrowserlessDecision(state, {}, { nowMs, controlMode: 'profit-live', combatEnabled: true, dynamicProfitThresholdEnabled: true });
         return [disabled.band, active.band, disabled.action.target?.userId, active.action.target?.userId, disabled.reason === active.reason].join('|');
-      })(),
-      want: 'safety|safety|8|8|true'
-    },
-    {
-      name: 'browserless dynamic profit threshold clears held low ROI profit without changing stamina exit',
-      got: (() => {
+      }, 'safety|safety|8|8|true'),
+    checkCase('browserless dynamic profit threshold clears held low ROI profit without changing stamina exit',
+      () => {
         const nowMs = Date.parse('2026-07-12T00:00:00.000Z');
         const makeState = remaining1h => {
           const store = createBrowserlessStateStore({ userId: 7 });
@@ -10242,11 +9441,7 @@ async function runSelfTest() {
             entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100 }],
             bullets: [], coin_drops: [{ drop_id: 'held-low', amount: 1, x: 11000, y: 0 }]
           }, { receivedAtMs: nowMs });
-          store.ingestFrame({
-            type: 'snapshot', tick: 56,
-            entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: remaining1h, stamina_1d_remaining_milli: 20000000 }],
-            bullets: [], coin_drops: [], messages: []
-          }, { receivedAtMs: nowMs + 10 });
+          store.ingestFrame(testSnapshot(56, [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: remaining1h, stamina_1d_remaining_milli: 20000000 }]), { receivedAtMs: nowMs + 10 });
           return store.getState(nowMs + 20);
         };
         const adapter = createBrowserlessDecisionAdapter({ controlMode: 'profit-live' });
@@ -10265,18 +9460,16 @@ async function runSelfTest() {
           exitDisabled.action.staminaBudgetExit?.id,
           exitActive.action.staminaBudgetExit?.id
         ].join('|');
-      })(),
-      want: 'held-low|wait|dynamic-profit-threshold-wait|true|true|stamina-budget-coin-leave|stamina-budget-coin-leave|held-low|held-low'
-    },
-    {
-      name: 'browserless dynamic profit threshold qualifies dense routes by aggregate ROI',
-      got: (() => {
+      },
+      'held-low|wait|dynamic-profit-threshold-wait|true|true|stamina-budget-coin-leave|stamina-budget-coin-leave|held-low|held-low'),
+    checkCase('browserless dynamic profit threshold qualifies dense routes by aggregate ROI',
+      () => {
         const nowMs = Date.parse('2026-07-12T00:00:00.000Z');
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 56,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
+          entities: [nativeSelfFixture(0, 0)],
           bullets: [],
           coin_drops: [
             { drop_id: 'route-a', amount: 1, x: 15000, y: 0 },
@@ -10284,12 +9477,7 @@ async function runSelfTest() {
             { drop_id: 'route-c', amount: 1, x: 16000, y: 0 }
           ]
         }, { receivedAtMs: nowMs });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 57,
-          entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }],
-          bullets: [], coin_drops: [], messages: []
-        }, { receivedAtMs: nowMs + 10 });
+        store.ingestFrame(testSnapshot(57, [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }]), { receivedAtMs: nowMs + 10 });
         const decision = buildBrowserlessDecision(store.getState(nowMs + 20), {}, {
           nowMs,
           controlMode: 'profit-live',
@@ -10302,14 +9490,11 @@ async function runSelfTest() {
           decision.action.coinRoute?.value,
           decision.profit.threshold.filteredCount
         ].join('|');
-      })(),
-      want: 'best-opportunity-coin-route|3|16000|3|2'
-    },
-    {
-      name: 'browserless dynamic profit threshold admits two nearby snapshot coins as one route',
-      got: (() => {
+      }, 'best-opportunity-coin-route|3|16000|3|2'),
+    checkCase('browserless dynamic profit threshold admits two nearby snapshot coins as one route',
+      () => {
         const nowMs = Date.parse('2026-08-05T01:47:00.000Z');
-        const self = { entity_id: 1, user_id: 7, name: 'self', x: -45369, y: -58449, hp: 100, max_hp: 100 };
+        const self = nativeSelfFixture(-45369, -58449);
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
@@ -10318,17 +9503,10 @@ async function runSelfTest() {
           bullets: [],
           coin_drops: []
         }, { receivedAtMs: nowMs });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 57,
-          entities: [{ ...self, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }],
-          bullets: [],
-          coin_drops: [
+        store.ingestFrame(testSnapshot(57, [{ ...self, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }], [
             { drop_id: '823', amount: 1, x: -45410, y: -45344 },
             { drop_id: '748', amount: 1, x: -45671, y: -43953 }
-          ],
-          messages: []
-        }, { receivedAtMs: nowMs + 10 });
+          ]), { receivedAtMs: nowMs + 10 });
         const decision = buildBrowserlessDecision(store.getState(nowMs + 20), {}, {
           nowMs: nowMs + 20,
           controlMode: 'profit-live',
@@ -10344,15 +9522,12 @@ async function runSelfTest() {
           Math.round(Number(decision.action.coinRoute?.staminaCost || 0)),
           decision.action.profitThresholdEligible === true
         ].join('|');
-      })(),
-      want: 'best-opportunity-coin-route|823|823,748|2|14520|true'
-    },
-    {
-      name: 'browserless dynamic profit threshold keeps aggregate route behind ineligible closer coin',
-      got: (() => {
+      }, 'best-opportunity-coin-route|823|823,748|2|14520|true'),
+    checkCase('browserless dynamic profit threshold keeps aggregate route behind ineligible closer coin',
+      () => {
         const nowMs = Date.parse('2026-07-12T00:00:00.000Z');
         const store = createBrowserlessStateStore({ userId: 7 });
-        const self = { entity_id: 1, user_id: 7, name: 'self', x: 41555, y: 66012, hp: 100, max_hp: 100 };
+        const self = nativeSelfFixture(41555, 66012);
         const coins = [
           [6930, 31131, 69918],
           [6942, 32975, 55742],
@@ -10371,14 +9546,7 @@ async function runSelfTest() {
           bullets: [],
           coin_drops: coins
         }, { receivedAtMs: nowMs });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 57,
-          entities: [{ ...self, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: nowMs + 10 });
+        store.ingestFrame(testSnapshot(57, [{ ...self, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }]), { receivedAtMs: nowMs + 10 });
         const decision = buildBrowserlessDecision(store.getState(nowMs + 20), {}, {
           nowMs,
           controlMode: 'profit-live',
@@ -10393,19 +9561,16 @@ async function runSelfTest() {
           decision.profit.threshold.eligibleCount,
           decision.profit.threshold.filteredCount
         ].join('|');
-      })(),
-      want: 'true|5|6991,6968,6913,6935,6828|1|8'
-    },
-    {
-      name: 'browserless dynamic profit threshold rejects low ROI field migration before AFK pursuit',
-      got: (() => {
+      }, 'true|5|6991,6968,6913,6935,6828|1|8'),
+    checkCase('browserless dynamic profit threshold rejects low ROI field migration before AFK pursuit',
+      () => {
         const nowMs = Date.parse('2026-07-12T00:00:00.000Z');
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 57,
           entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'far-afk', x: 48000, y: 0, hp: 100, max_hp: 100, current_join_mode: 'Passive', drop: 12 })
           ],
           bullets: [],
@@ -10418,14 +9583,7 @@ async function runSelfTest() {
             { drop_id: 'field-f', amount: 1, x: 24500, y: 0 }
           ]
         }, { receivedAtMs: nowMs });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 58,
-          entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: nowMs + 10 });
+        store.ingestFrame(testSnapshot(58, [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }]), { receivedAtMs: nowMs + 10 });
         const state = store.getState(nowMs + 20);
         const options = {
           nowMs,
@@ -10446,12 +9604,9 @@ async function runSelfTest() {
           disabled.action.target?.amount,
           disabled.action.target?.distance > 20000
         ].join('|');
-      })(),
-      want: 'seek-enemy|8|false|visible-coin|1|true'
-    },
-    {
-      name: 'browserless dynamic profit threshold clears held aggregate field migration',
-      got: (() => {
+      }, 'seek-enemy|8|false|visible-coin|1|true'),
+    checkCase('browserless dynamic profit threshold clears held aggregate field migration',
+      () => {
         const nowMs = Date.parse('2026-07-12T00:00:00.000Z');
         const stateful = {
           currentOpportunity: {
@@ -10486,20 +9641,13 @@ async function runSelfTest() {
           type: 'pos',
           tick: 57,
           entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'far-afk', x: 48000, y: 0, hp: 100, max_hp: 100, current_join_mode: 'Passive', drop: 12 })
           ],
           bullets: [],
           coin_drops: [{ drop_id: 'field-a', amount: 1, x: 22000, y: 0 }]
         }, { receivedAtMs: nowMs });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 58,
-          entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: nowMs + 10 });
+        store.ingestFrame(testSnapshot(58, [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }]), { receivedAtMs: nowMs + 10 });
         const decision = buildBrowserlessDecision(store.getState(nowMs + 20), stateful, {
           nowMs,
           controlMode: 'profit-live',
@@ -10512,42 +9660,29 @@ async function runSelfTest() {
           decision.stateful.opportunityChoice?.type,
           decision.stateful.opportunityChoice?.id
         ].join('|');
-      })(),
-      want: 'seek-enemy|8|enemy|8'
-    },
-    {
-      name: 'browserless dynamic profit threshold blocks new low ROI AFK pursuit',
-      got: (() => {
+      }, 'seek-enemy|8|enemy|8'),
+    checkCase('browserless dynamic profit threshold blocks new low ROI AFK pursuit',
+      () => {
         const nowMs = Date.parse('2026-07-12T00:00:00.000Z');
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 57,
           entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'far-drop-three', x: 20000, y: 0, hp: 100, max_hp: 100, current_join_mode: 'Passive', drop: 3 })
           ],
           bullets: [],
           coin_drops: []
         }, { receivedAtMs: nowMs });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 58,
-          entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: nowMs + 10 });
+        store.ingestFrame(testSnapshot(58, [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_1h_remaining_milli: 3000000, stamina_1d_remaining_milli: 20000000 }]), { receivedAtMs: nowMs + 10 });
         const state = store.getState(nowMs + 20);
         const active = buildBrowserlessDecision(state, {}, { nowMs, controlMode: 'profit-live', dynamicProfitThresholdEnabled: true });
         const disabled = buildBrowserlessDecision(state, {}, { nowMs, controlMode: 'profit-live', dynamicProfitThresholdEnabled: false });
         return [active.kind, active.reason, active.profit.threshold.filteredCount, disabled.action.kind, disabled.action.target?.userId].join('|');
-      })(),
-      want: 'wait|dynamic-profit-threshold-wait|1|seek-enemy|8'
-    },
-    {
-      name: 'browserless dynamic profit threshold charges passive combat movement',
-      got: (() => {
+      }, 'wait|dynamic-profit-threshold-wait|1|seek-enemy|8'),
+    checkCase('browserless dynamic profit threshold charges passive combat movement',
+      () => {
         const nowMs = Date.parse('2026-07-12T00:00:00.000Z');
         const makeDecision = (distance, dynamicProfitThresholdEnabled = true) => {
           const store = createBrowserlessStateStore({ userId: 7 });
@@ -10555,7 +9690,7 @@ async function runSelfTest() {
             type: 'pos',
             tick: 58,
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(0, 0),
               fullStamina5s({
                 entity_id: 2,
                 user_id: 8,
@@ -10571,10 +9706,7 @@ async function runSelfTest() {
             bullets: [],
             coin_drops: []
           }, { receivedAtMs: nowMs });
-          store.ingestFrame({
-            type: 'snapshot',
-            tick: 59,
-            entities: [{
+          store.ingestFrame(testSnapshot(59, [{
               entity_id: 1,
               user_id: 7,
               x: 0,
@@ -10582,11 +9714,7 @@ async function runSelfTest() {
               hp: 100,
               stamina_1h_remaining_milli: 3000000,
               stamina_1d_remaining_milli: 20000000
-            }],
-            bullets: [],
-            coin_drops: [],
-            messages: []
-          }, { receivedAtMs: nowMs + 10 });
+            }]), { receivedAtMs: nowMs + 10 });
           return buildBrowserlessDecision(store.getState(nowMs + 20), {}, {
             nowMs,
             controlMode: 'profit-live',
@@ -10606,18 +9734,15 @@ async function runSelfTest() {
           near.action.staminaCost,
           disabled.action.kind
         ].join('|');
-      })(),
-      want: '61957|wait|dynamic-profit-threshold-wait|61957|seek-enemy|59700|seek-enemy'
-    },
-    {
-      name: 'browserless dynamic profit threshold filters low ROI coins and relaxes near reset',
-      got: (() => {
+      }, '61957|wait|dynamic-profit-threshold-wait|61957|seek-enemy|59700|seek-enemy'),
+    checkCase('browserless dynamic profit threshold filters low ROI coins and relaxes near reset',
+      () => {
         const makeDecision = (nowMs, remaining1dMilli, coinX) => {
           const store = createBrowserlessStateStore({ userId: 7 });
           store.ingestFrame({
             type: 'pos',
             tick: 58,
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
+            entities: [nativeSelfFixture(0, 0)],
             bullets: [],
             coin_drops: [{ drop_id: `coin-${coinX}`, amount: 1, x: coinX, y: 0 }]
           }, { receivedAtMs: nowMs });
@@ -10659,12 +9784,10 @@ async function runSelfTest() {
           unknown.action.target?.id,
           unknown.profit.threshold.reason
         ].join('|');
-      })(),
-      want: 'coin-9000|true|wait|dynamic-profit-threshold-wait|1|coin-11000|insufficient-burn-window|coin-11000|daily-stamina-unknown'
-    },
-    {
-      name: 'browserless strategy defaults track browser runtime defaults',
-      got: (() => {
+      },
+      'coin-9000|true|wait|dynamic-profit-threshold-wait|1|coin-11000|insufficient-burn-window|coin-11000|daily-stamina-unknown'),
+    checkCase('browserless strategy defaults track browser runtime defaults',
+      () => {
         const browser = buildRuntimeDefaults({}, false);
         const browserless = buildBrowserlessRuntimeDefaults();
         const configured = buildBrowserlessRuntimeDefaults(parseBrowserlessRunnerArgs([], {
@@ -10680,34 +9803,16 @@ async function runSelfTest() {
           configured.afkAttackApproachReserveMaxMs,
           browserless.attackEngageRange
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|||11000'
-    },
-    {
-      name: 'browserless profit live ranks a closer coin above costlier high-drop AFK',
-      got: (() => {
+      }, 'true|true|true|true|true|||11000'),
+    checkCase('browserless profit live ranks a closer coin above costlier high-drop AFK',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(59, [
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'drop-nine-afk', x: 4980, y: 0, hp: 100, current_join_mode: 'Passive', drop: 9 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'one-coin', amount: 1, x: 3500, y: 0 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }], [{ drop_id: 'one-coin', amount: 1, x: 3500, y: 0 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         const enemy = (decision.profit.candidates || []).find(item => item.type === 'enemy');
         return [
           decision.kind,
@@ -10718,12 +9823,9 @@ async function runSelfTest() {
           Math.round((enemy?.score || 0) / 1000),
           decision.profit.best.score > Number(enemy?.score || 0)
         ].join('|');
-      })(),
-      want: 'profit-candidate|coin|one-coin|1|171|147|true'
-    },
-    {
-      name: 'browserless profit live hard-prioritizes high-value realtime coin while recovering',
-      got: (() => {
+      }, 'profit-candidate|coin|one-coin|1|171|147|true'),
+    checkCase('browserless profit live hard-prioritizes high-value realtime coin while recovering',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
@@ -10737,10 +9839,7 @@ async function runSelfTest() {
             { drop_id: 'high-value-coin', amount: 12, x: 1400, y: 0 }
           ]
         }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -10751,30 +9850,15 @@ async function runSelfTest() {
           decision.action.highValueCoinPriority?.minAmount ?? '',
           decision.profit.best?.id
         ].join('|');
-      })(),
-      want: 'coin|profit|high-value-visible-coin-priority|high-value-coin|12|realtime|10|high-value-coin'
-    },
-    {
-      name: 'browserless far high-value snapshot coin cannot outrank in-range AFK profit',
-      got: (() => {
+      }, 'coin|profit|high-value-visible-coin-priority|high-value-coin|12|realtime|10|high-value-coin'),
+    checkCase('browserless far high-value snapshot coin cannot outrank in-range AFK profit',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }),
+        store.ingestFrame(testPos(59, [
+            fullStamina5s(nativeSelfFixture(0, 0)),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'near-afk', x: 4404, y: 0, hp: 67, current_join_mode: 'Passive', drop: 28 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 })],
-          bullets: [],
-          coin_drops: [{ drop_id: 'far-high-value', amount: 18, x: 45388, y: 0 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [fullStamina5s(nativeSelfFixture(0, 0))], [{ drop_id: 'far-high-value', amount: 18, x: 45388, y: 0 }]), { receivedAtMs: 1100 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, {
           nowMs: 1200,
           controlMode: 'profit-live',
@@ -10797,12 +9881,9 @@ async function runSelfTest() {
           enemy?.priorityTier,
           hasHighValuePriority
         ].join('|');
-      })(),
-      want: 'profit-candidate|best-opportunity|near-afk|28|enemy|8|1|1|false'
-    },
-    {
-      name: 'browserless profit live dodges incoming bullet without enemy hp evidence',
-      got: (() => {
+      }, 'profit-candidate|best-opportunity|near-afk|28|enemy|8|1|1|false'),
+    checkCase('browserless profit live dodges incoming bullet without enemy hp evidence',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
@@ -10817,10 +9898,7 @@ async function runSelfTest() {
             { drop_id: 'high-value-coin', amount: 12, x: 5000, y: 0 }
           ]
         }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -10828,35 +9906,16 @@ async function runSelfTest() {
           decision.action.highValueCoinPriority === undefined,
           decision.profit.best?.id
         ].join('|');
-      })(),
-      want: 'flee|safety|incoming-bullet-dodge|true|high-value-coin'
-    },
-    {
-      name: 'browserless snapshot high-value coin cannot bypass realtime combat',
-      got: (() => {
+      }, 'flee|safety|incoming-bullet-dodge|true|high-value-coin'),
+    checkCase('browserless snapshot high-value coin cannot bypass realtime combat',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(59, [
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, name: 'active', x: 1000, y: 0, hp: 80, current_join_mode: 'Active', firing: true, drop: 12 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'snapshot-high-value', amount: 99, x: 200, y: 0 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }], [{ drop_id: 'snapshot-high-value', amount: 99, x: 200, y: 0 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -10865,36 +9924,18 @@ async function runSelfTest() {
           decision.action.highValueCoinPriority === undefined,
           decision.input.fallback.snapshotFallbackBlockedReasons.join(',')
         ].join('|');
-      })(),
-      want: 'combat-live|combat|combat-live-realtime|8|true|active-threat-visible'
-    },
-    {
-      name: 'browserless player-drop source still hard-prioritizes higher visible snapshot coin',
-      got: (() => {
+      }, 'combat-live|combat|combat-live-realtime|8|true|active-threat-visible'),
+    checkCase('browserless player-drop source still hard-prioritizes higher visible snapshot coin',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 61,
-          entities: [
+        store.ingestFrame(testPos(61, [
             { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 80, max_hp: 100 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 62,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 80, max_hp: 100, coins: 1000 }],
-          bullets: [],
-          coin_drops: [
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(62, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 80, max_hp: 100, coins: 1000 }], [
             { drop_id: 'self-kill-drop', source_user_id: 8, system_spawned: false, amount: 6, x: 800, y: 0, created_tick: 62 },
             { drop_id: 'ordinary-high-value', source_user_id: 0, system_spawned: true, amount: 38, x: 9000, y: 0, created_tick: 62 }
-          ],
-          messages: [{ kind: 'kill', user_id: 7, target_user_id: 8, tick: 62, text: 'self killed afk' }]
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          ], [{ kind: 'kill', user_id: 7, target_user_id: 8, tick: 62, text: 'self killed afk' }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -10906,33 +9947,19 @@ async function runSelfTest() {
           decision.action.highValueCoinPriority?.minAmount ?? '',
           decision.input.fallback.selfKilledPlayerDropCount
         ].join('|');
-      })(),
-      want: 'coin|profit|foot-coin-priority|self-kill-drop|6|snapshot-player-drop|||1'
-    },
-    {
-      name: 'browserless releases far high-value coin when realtime active player has decisive pickup lead',
-      got: (() => {
+      }, 'coin|profit|foot-coin-priority|self-kill-drop|6|snapshot-player-drop|||1'),
+    checkCase('browserless releases far high-value coin when realtime active player has decisive pickup lead',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({
           controlMode: 'profit-live',
           finalActionArbitrationHoldMs: 1800
         });
         const makeState = (tick, competitor = null) => {
-          const self = { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 };
-          return {
-            userId: 7,
-            realtime: {
-              tick,
-              frameAgeMs: 100,
-              self,
-              entities: competitor ? [self, competitor] : [self],
-              bullets: [],
-              coinDrops: [
+          const self = nativeSelfFixture(0, 0);
+          return testPlayerState(testRealtime(tick, self, competitor ? [self, competitor] : [self], 100, [
                 { drop_id: 'far-high-value', amount: 10, x: 40000, y: 0 },
                 { drop_id: 'local-alternative', amount: 2, x: -10000, y: 0 }
-              ]
-            },
-            fallback: { coinDrops: [] }
-          };
+              ]));
         };
         const first = adapter.decide(makeState(60), { nowMs: 1000 });
         const second = adapter.decide(makeState(61, {
@@ -10961,27 +9988,21 @@ async function runSelfTest() {
           farPanel?.[3],
           second.action.finalActionArbitration === undefined
         ].join('|');
-      })(),
-      want: 'far-high-value|profit-candidate|far-high-value|1|1|active-player-heading-to-coin|30000|true|10|1|true'
-    },
-    {
-      name: 'browserless keeps near high-value coin despite closer active player',
-      got: (() => {
+      }, 'far-high-value|profit-candidate|far-high-value|1|1|active-player-heading-to-coin|30000|true|10|1|true'),
+    checkCase('browserless keeps near high-value coin despite closer active player',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 63,
           entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, name: 'near-runner', x: 14000, y: 0, vx: 50, vy: 0, hp: 100, current_join_mode: 'Active', drop: 1 }
           ],
           bullets: [],
           coin_drops: [{ drop_id: 'near-high-value', amount: 10, x: 15000, y: 0 }]
         }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.reason,
@@ -10990,34 +10011,16 @@ async function runSelfTest() {
           decision.profit.competition.activeCompetitorCount,
           decision.profit.competition.contestedCoinCount
         ].join('|');
-      })(),
-      want: 'profit-candidate|visible-coin|near-high-value||1|0'
-    },
-    {
-      name: 'browserless profit live takes foot coin before in-range high-drop AFK',
-      got: (() => {
+      }, 'profit-candidate|visible-coin|near-high-value||1|0'),
+    checkCase('browserless profit live takes foot coin before in-range high-drop AFK',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(59, [
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'drop-nine-afk', x: 13600, y: 0, hp: 100, current_join_mode: 'Passive', drop: 9 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'one-coin', amount: 1, x: 1000, y: 0 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }], [{ drop_id: 'one-coin', amount: 1, x: 1000, y: 0 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.action.kind,
@@ -11025,34 +10028,16 @@ async function runSelfTest() {
           decision.action.target.drop,
           decision.profit.best.priorityTier
         ].join('|');
-      })(),
-      want: 'coin|coin|||1'
-    },
-    {
-      name: 'browserless profit live ranks a distant coin above min-drop AFK after combat movement cost',
-      got: (() => {
+      }, 'coin|coin|||1'),
+    checkCase('browserless profit live ranks a distant coin above min-drop AFK after combat movement cost',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(59, [
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'drop-three-afk', x: 14000, y: 0, hp: 100, current_join_mode: 'Passive', drop: 3 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'distant-one-coin', amount: 1, x: 10500, y: 0 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }], [{ drop_id: 'distant-one-coin', amount: 1, x: 10500, y: 0 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         const enemy = (decision.profit.candidates || []).find(item => item.type === 'enemy');
         return [
           decision.kind,
@@ -11063,31 +10048,13 @@ async function runSelfTest() {
           Math.round((enemy?.score || 0) / 1000),
           decision.profit.best.score > Number(enemy?.score || 0)
         ].join('|');
-      })(),
-      want: 'profit-candidate|coin|distant-one-coin|1|57|39|true'
-    },
-    {
-      name: 'browserless profit live damaged self recovers instead of ordinary coin',
-      got: (() => {
+      }, 'profit-candidate|coin|distant-one-coin|1|57|39|true'),
+    checkCase('browserless profit live damaged self recovers instead of ordinary coin',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 98 }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 98 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'ordinary-coin', amount: 1, x: 1000, y: 0 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+        store.ingestFrame(testPos(59, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 98 }]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 98 }], [{ drop_id: 'ordinary-coin', amount: 1, x: 1000, y: 0 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -11096,12 +10063,9 @@ async function runSelfTest() {
           decision.profit.best?.type,
           decision.action.recovery?.maxHp
         ].join('|');
-      })(),
-      want: 'recover|recover|wait-for-full-stamina-and-hp|true|coin|100'
-    },
-    {
-      name: 'browserless injured recovery exits while realtime Active threat is inside outer recovery annulus',
-      got: (() => {
+      }, 'recover|recover|wait-for-full-stamina-and-hp|true|coin|100'),
+    checkCase('browserless injured recovery exits while realtime Active threat is inside outer recovery annulus',
+      () => {
         const self = {
           entity_id: 1,
           user_id: 7,
@@ -11113,13 +10077,7 @@ async function runSelfTest() {
           stamina_5s_remaining_milli: 10000,
           stamina_5s_limit_milli: 10000
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 59,
-            frameAgeMs: 0,
-            self,
-            entities: [
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(59, self, [
               self,
               {
                 entity_id: 2,
@@ -11135,12 +10093,7 @@ async function runSelfTest() {
                 stamina_5s_limit_milli: 10000,
                 drop: 3086
               }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ])), {}, {
           nowMs: 1200,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -11163,12 +10116,10 @@ async function runSelfTest() {
           decision.action.recoverySafety.radiusModel.slopeCmPerHp,
           decision.action.finalCandidate.hardGate
         ].join('|');
-      })(),
-      want: 'safety-exit|safety|recovery-low-hp-active-threat-leave|true|8|18|50|31000|28703|20|30000|50|15000|-500|true'
-    },
-    {
-      name: 'browserless recovery threat radius interpolates and extrapolates from 20hp 300m to 50hp 150m',
-      got: (() => {
+      },
+      'safety-exit|safety|recovery-low-hp-active-threat-leave|true|8|18|50|31000|28703|20|30000|50|15000|-500|true'),
+    checkCase('browserless recovery threat radius interpolates and extrapolates from 20hp 300m to 50hp 150m',
+      () => {
         const decide = (hp, distance) => buildLowHpRecoveryThreatExitDecision({
           self: { userId: 7, hp, maxHp: 100 },
           visibleTargets: [{
@@ -11197,13 +10148,7 @@ async function runSelfTest() {
             stamina_5s_remaining_milli: 10000,
             stamina_5s_limit_milli: 10000
           };
-          return {
-            userId: 7,
-            realtime: {
-              tick: 59,
-              frameAgeMs: 0,
-              self,
-              entities: [self, {
+          return testPlayerState(testRealtime(59, self, [self, {
                 entity_id: 2,
                 user_id: 8,
                 name: 'closing-active',
@@ -11215,12 +10160,7 @@ async function runSelfTest() {
                 current_join_mode: 'Active',
                 stamina_5s_remaining_milli: 6000,
                 stamina_5s_limit_milli: 10000
-              }],
-              bullets: [],
-              coinDrops: []
-            },
-            fallback: { coinDrops: [] }
-          };
+              }]));
         };
         const integratedOptions = {
           nowMs: 1200,
@@ -11245,12 +10185,10 @@ async function runSelfTest() {
           `${integratedRealtime.kind || 'none'}:${integratedRealtime.reason || 'none'}:${integratedRealtime.action?.recoverySafety?.radius ?? 'none'}`,
           `${integratedOutside.kind}:${integratedOutside.reason}`
         ].join('|');
-      })(),
-      want: '30000:true|none|15000:true|none|none|none|31000:true|none|none|recover:wait-for-full-stamina-and-hp:none|combat-live:combat-live-realtime:none|recover:wait-for-full-stamina-and-hp'
-    },
-    {
-      name: 'browserless recovery threat annulus yields in-range incidents to combat policy',
-      got: (() => {
+      },
+      '30000:true|none|15000:true|none|none|none|31000:true|none|none|recover:wait-for-full-stamina-and-hp:none|combat-live:combat-live-realtime:none|recover:wait-for-full-stamina-and-hp'),
+    checkCase('browserless recovery threat annulus yields in-range incidents to combat policy',
+      () => {
         const state = (hp, distance, targetHp) => {
           const self = {
             entity_id: 1,
@@ -11263,13 +10201,7 @@ async function runSelfTest() {
             stamina_5s_remaining_milli: 10000,
             stamina_5s_limit_milli: 10000
           };
-          return {
-            userId: 7,
-            realtime: {
-              tick: 59,
-              frameAgeMs: 0,
-              self,
-              entities: [self, {
+          return testPlayerState(testRealtime(59, self, [self, {
                 entity_id: 2,
                 user_id: 8,
                 name: 'active-enemy',
@@ -11284,12 +10216,7 @@ async function runSelfTest() {
                 stamina_5s_remaining_milli: 6000,
                 stamina_5s_limit_milli: 10000,
                 drop: 71
-              }],
-              bullets: [],
-              coinDrops: []
-            },
-            fallback: { coinDrops: [] }
-          };
+              }]));
         };
         const options = {
           nowMs: 1200,
@@ -11319,12 +10246,10 @@ async function runSelfTest() {
           summarize(18, 10000, 87),
           `${outer.reason}:${outer.recoverySafety.attackRange}:${outer.recoverySafety.effectiveAvoidanceWidth}`
         ].join('|');
-      })(),
-      want: 'combat-live-realtime:combat-live-realtime|combat-live-realtime:combat-live-realtime|combat-live-realtime:combat-live-realtime|combat-critical-hp-leave:combat-critical-hp-leave|recovery-low-hp-active-threat-leave:14500:16500'
-    },
-    {
-      name: 'browserless low-hp recovery keeps whitelist distance exemption but applies main-target critical exit',
-      got: (() => {
+      },
+      'combat-live-realtime:combat-live-realtime|combat-live-realtime:combat-live-realtime|combat-live-realtime:combat-live-realtime|combat-critical-hp-leave:combat-critical-hp-leave|recovery-low-hp-active-threat-leave:14500:16500'),
+    checkCase('browserless low-hp recovery keeps whitelist distance exemption but applies main-target critical exit',
+      () => {
         const decide = extra => {
           const self = {
             entity_id: 1,
@@ -11335,13 +10260,7 @@ async function runSelfTest() {
             max_hp: 100,
             stamina_5s_remaining_milli: 10000
           };
-          return buildBrowserlessDecision({
-            userId: 7,
-            realtime: {
-              tick: 59,
-              frameAgeMs: 0,
-              self,
-              entities: [
+          return buildBrowserlessDecision(testPlayerState(testRealtime(59, self, [
                 self,
                 {
                   entity_id: 2,
@@ -11354,12 +10273,7 @@ async function runSelfTest() {
                   current_join_mode: 'Active',
                   stamina_5s_remaining_milli: 6000
                 }
-              ],
-              bullets: [],
-              coinDrops: []
-            },
-            fallback: { coinDrops: [] }
-          }, {}, {
+              ])), {}, {
             nowMs: 1200,
             controlMode: 'profit-live',
             combatEnabled: true,
@@ -11375,31 +10289,13 @@ async function runSelfTest() {
           easyKill.kind,
           easyKill.reason
         ].join('|');
-      })(),
-      want: 'recover|wait-for-full-stamina-and-hp|safety-exit|combat-critical-hp-leave'
-    },
-    {
-      name: 'browserless profit live damaged self can take recovery foot coin',
-      got: (() => {
+      }, 'recover|wait-for-full-stamina-and-hp|safety-exit|combat-critical-hp-leave'),
+    checkCase('browserless profit live damaged self can take recovery foot coin',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 98 }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 98 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'foot-coin', amount: 1, x: 500, y: 0 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+        store.ingestFrame(testPos(59, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 98 }]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 98 }], [{ drop_id: 'foot-coin', amount: 1, x: 500, y: 0 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -11407,27 +10303,15 @@ async function runSelfTest() {
           decision.action.kind,
           decision.action.target.id
         ].join('|');
-      })(),
-      want: 'coin|profit|recovery-foot-coin|coin|foot-coin'
-    },
-    {
-      name: 'browserless profit live recovery combat target beats recovery hold',
-      got: (() => {
+      }, 'coin|profit|recovery-foot-coin|coin|foot-coin'),
+    checkCase('browserless profit live recovery combat target beats recovery hold',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
+        store.ingestFrame(testPos(59, [
             { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 80, max_hp: 100, stamina_5s_remaining_milli: 5000 },
             { entity_id: 2, user_id: 8, name: 'active', x: 1000, y: 0, hp: 80, current_join_mode: 'Active', firing: true, drop: 12 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+          ]), { receivedAtMs: 1000 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -11436,38 +10320,20 @@ async function runSelfTest() {
           decision.action.target.userId,
           decision.action.target.authority
         ].join('|');
-      })(),
-      want: 'combat-live|combat|combat-live-realtime|combat-live|8|realtime'
-    },
-    {
-      name: 'browserless profit live takes normal foot coin without presenting weaker same-first route',
-      got: (() => {
+      }, 'combat-live|combat|combat-live-realtime|combat-live|8|realtime'),
+    checkCase('browserless profit live takes normal foot coin without presenting weaker same-first route',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(59, [
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'afk', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }],
-          bullets: [],
-          coin_drops: [
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }], [
             { drop_id: 'foot-coin', amount: 1, x: 300, y: 0 },
             { drop_id: 'route-two', amount: 1, x: 16000, y: 0 },
             { drop_id: 'route-three', amount: 1, x: 17000, y: 0 }
-          ],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          ]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -11479,18 +10345,15 @@ async function runSelfTest() {
           decision.input.nearby.c.find(row => row[0] === 'foot-coin')?.[4],
           decision.input.nearby.c.some(row => Number(row[4]) > 0)
         ].join('|');
-      })(),
-      want: 'coin|profit|foot-coin-priority|foot-coin|1|best-opportunity-coin|false|0|false'
-    },
-    {
-      name: 'browserless profit live injured foot coin ignores ordinary active players',
-      got: (() => {
+      }, 'coin|profit|foot-coin-priority|foot-coin|1|best-opportunity-coin|false|0|false'),
+    checkCase('browserless profit live injured foot coin ignores ordinary active players',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 59,
           entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, name: 'active-caution', x: 20000, y: 0, hp: 100, current_join_mode: 'Active', drop: 0 }
           ],
           bullets: [],
@@ -11511,33 +10374,18 @@ async function runSelfTest() {
           decision.action.target.distance,
           decision.combat.target?.userId || ''
         ].join('|');
-      })(),
-      want: 'coin|profit|foot-coin-priority|safe-foot-coin|400|'
-    },
-    {
-      name: 'browserless profit live ignores snapshot Active metadata for online safety',
-      got: (() => {
+      }, 'coin|profit|foot-coin-priority|safe-foot-coin|400|'),
+    checkCase('browserless profit live ignores snapshot Active metadata for online safety',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(59, [
+            nativeSelfFixture(100, 100),
             { entity_id: 2, user_id: 8, name: 'mode-missing-active', x: 9000, y: 100, hp: 100 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [
             { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100 },
             { entity_id: 22, user_id: 8, name: 'mode-missing-active', x: 9010, y: 100, hp: 100, current_join_mode: 'Active' }
-          ],
-          bullets: [],
-          coin_drops: [{ drop_id: 'foot-coin', amount: 1, x: 200, y: 100 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
+          ], [{ drop_id: 'foot-coin', amount: 1, x: 200, y: 100 }]), { receivedAtMs: 1100 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, {
           nowMs: 1200,
           controlMode: 'profit-live',
@@ -11553,17 +10401,11 @@ async function runSelfTest() {
           (decision.input.snapshotActiveThreats || []).length,
           decision.input.dataGaps.includes('snapshot-active-threat-visible')
         ].join('|');
-      })(),
-      want: 'coin|profit|foot-coin-priority|false|foot-coin|0|false'
-    },
-    {
-      name: 'browserless WS snapshot Active metadata restores realtime candidate admission',
-      got: (() => {
+      }, 'coin|profit|foot-coin-priority|false|foot-coin|0|false'),
+    checkCase('browserless WS snapshot Active metadata restores realtime candidate admission',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
+        store.ingestFrame(testPos(59, [
             {
               entity_id: 1,
               user_id: 7,
@@ -11586,13 +10428,8 @@ async function runSelfTest() {
               stamina_5s_remaining_milli: 5000,
               stamina_5s_limit_milli: 10000
             }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{
             entity_id: 22,
             user_id: 8,
             name: 'native-active',
@@ -11601,11 +10438,7 @@ async function runSelfTest() {
             hp: 80,
             current_join_mode: 'Active',
             death_drop_coins: 24
-          }],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 1100, source: 'ws', snapshotKind: 'ws' });
+          }]), { receivedAtMs: 1100, source: 'ws', snapshotKind: 'ws' });
         const state = store.getState(1200);
         const input = buildBrowserlessStrategyInput(state, {
           nowMs: 1200,
@@ -11628,17 +10461,11 @@ async function runSelfTest() {
           decision.action?.target?.userId,
           decision.combat?.target?.userId
         ].join('|');
-      })(),
-      want: 'true|Active|true|true|8|8'
-    },
-    {
-      name: 'browserless nearby-only realtime observation does not suppress remote candidate',
-      got: (() => {
+      }, 'true|Active|true|true|8|8'),
+    checkCase('browserless nearby-only realtime observation does not suppress remote candidate',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
+        store.ingestFrame(testPos(59, [
             {
               entity_id: 1,
               user_id: 7,
@@ -11651,13 +10478,8 @@ async function runSelfTest() {
               stamina_5s_limit_milli: 10000
             },
             { entity_id: 2, user_id: 8, name: 'nearby-only', x: 9000, y: 0, hp: 80, drop: 1 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{
             entity_id: 22,
             user_id: 8,
             name: 'nearby-only',
@@ -11665,11 +10487,7 @@ async function runSelfTest() {
             y: 0,
             hp: 80,
             current_join_mode: 'Passive'
-          }],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 1100 });
+          }]), { receivedAtMs: 1100 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, {
           nowMs: 1200,
           controlMode: 'profit-live',
@@ -11707,20 +10525,17 @@ async function runSelfTest() {
           decision.profit?.remoteProfit?.candidateCount,
           decision.profit?.remoteProfit?.realtimeSupersededIds?.join(',') || ''
         ].join('|');
-      })(),
-      want: 'seek-remote-player|8|1|'
-    },
-    {
-      name: 'browserless decision input filters outside coins without filtering realtime profit players',
-      got: (() => {
+      }, 'seek-remote-player|8|1|'),
+    checkCase('browserless decision input filters outside coins without filtering realtime profit players',
+      () => {
         const state = {
           userId: 7,
           realtime: {
             tick: 58,
             frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 70000, y: 0, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(70000, 0),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 70000, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(70000, 0),
               fullStamina5s({ entity_id: 2, user_id: 8, name: 'inside-afk', x: 90000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 12 }),
               fullStamina5s({ entity_id: 3, user_id: 9, name: 'outside-afk', x: 120000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 99 })
             ],
@@ -11746,12 +10561,9 @@ async function runSelfTest() {
           input.dataGaps.includes('center-afk-targets-filtered'),
           input.dataGaps.includes('center-visible-coin-edge-admitted')
         ].join('|');
-      })(),
-      want: '8,9|1|0|1||false|false'
-    },
-    {
-      name: 'browserless AFK target outside the former center edge remains selectable without return cost',
-      got: (() => {
+      }, '8,9|1|0|1||false|false'),
+    checkCase('browserless AFK target outside the former center edge remains selectable without return cost',
+      () => {
         const nowMs = Date.UTC(2026, 6, 15, 3, 9, 0);
         const decision = buildBrowserlessDecision({
           userId: 7,
@@ -11829,20 +10641,17 @@ async function runSelfTest() {
           Boolean(decision.action.target?.centerActivityEdge),
           nearbyEason[10]
         ].join('|');
-      })(),
-      want: 'seek-enemy|best-opportunity|19677|Eason|false|52828|true|false|1'
-    },
-    {
-      name: 'browserless center limit filters coin coordinates while preserving realtime AFK admission',
-      got: (() => {
+      }, 'seek-enemy|best-opportunity|19677|Eason|false|52828|true|false|1'),
+    checkCase('browserless center limit filters coin coordinates while preserving realtime AFK admission',
+      () => {
         const inputFor = (selfX, targetX) => buildBrowserlessStrategyInput({
           userId: 7,
           realtime: {
             tick: 60,
             frameAgeMs: 100,
-            self: fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: selfX, y: 0, hp: 100, max_hp: 100 }),
+            self: fullStamina5s(nativeSelfFixture(selfX, 0)),
             entities: [
-              fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: selfX, y: 0, hp: 100, max_hp: 100 }),
+              fullStamina5s(nativeSelfFixture(selfX, 0)),
               fullStamina5s({ entity_id: 2, user_id: 8, name: 'edge-afk', x: targetX, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 })
             ],
             bullets: [],
@@ -11871,12 +10680,9 @@ async function runSelfTest() {
           selfOutside.centerActivity.filteredAfkTargets,
           selfOutside.centerActivity.filteredAfkTargetDetails[0]?.reason
         ].join('|');
-      })(),
-      want: '8|0||0|1|1|0||1|0|'
-    },
-    {
-      name: 'browserless AFK target stays in the opportunity set across the 1000m timer radius',
-      got: (() => {
+      }, '8|0||0|1|1|0||1|0|'),
+    checkCase('browserless AFK target stays in the opportunity set across the 1000m timer radius',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({
           controlMode: 'profit-live',
           combatEnabled: false,
@@ -11891,9 +10697,9 @@ async function runSelfTest() {
           realtime: {
             tick,
             frameAgeMs: 0,
-            self: fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: selfX, y: 0, hp: 100, max_hp: 100 }),
+            self: fullStamina5s(nativeSelfFixture(selfX, 0)),
             entities: [
-              fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: selfX, y: 0, hp: 100, max_hp: 100 }),
+              fullStamina5s(nativeSelfFixture(selfX, 0)),
               fullStamina5s({ entity_id: 2, user_id: 9707, name: 'Stark-X', x: 101500, y: 0, hp: 60, max_hp: 100, current_join_mode: 'Passive', drop: 33 }),
               fullStamina5s({ entity_id: 3, user_id: 6571, name: 'linuxdo_6571', x: 60000, y: 0, hp: 100, max_hp: 100, current_join_mode: 'Passive', drop: 32 })
             ],
@@ -11916,12 +10722,9 @@ async function runSelfTest() {
           outside.input.centerActivity.filteredAfkTargetDetails.some(item => item.userId === 9707),
           outside.input.dataGaps.includes('center-afk-edge-target-continued')
         ].join('|');
-      })(),
-      want: '9707|9707|9707|||1000|0|false|false'
-    },
-    {
-      name: 'browserless AFK finish commitment retains current realtime target beyond 1000m',
-      got: (() => {
+      }, '9707|9707|9707|||1000|0|false|false'),
+    checkCase('browserless AFK finish commitment retains current realtime target beyond 1000m',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({
           controlMode: 'profit-live',
           combatEnabled: false,
@@ -11933,12 +10736,8 @@ async function runSelfTest() {
         });
         const frame = ({ tick, selfX, selfY, targetHp, includeEason = false, targetPatch = {} }) => ({
           userId: 7,
-          realtime: {
-            tick,
-            frameAgeMs: 0,
-            self: fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: selfX, y: selfY, hp: 100, max_hp: 100 }),
-            entities: [
-              fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: selfX, y: selfY, hp: 100, max_hp: 100 }),
+          realtime: testRealtime(tick, fullStamina5s(nativeSelfFixture(selfX, selfY)), [
+              fullStamina5s(nativeSelfFixture(selfX, selfY)),
               fullStamina5s({
                 entity_id: 2,
                 user_id: 9678,
@@ -11962,10 +10761,7 @@ async function runSelfTest() {
                 current_join_mode: 'Passive',
                 drop: 1336
               })] : [])
-            ],
-            bullets: [],
-            coinDrops: []
-          },
+            ]),
           fallback: { tick, frameAgeMs: 0, entities: [], coinDrops: [], messages: [] }
         });
         const initial = adapter.decide(frame({
@@ -11995,12 +10791,9 @@ async function runSelfTest() {
           continued.profit.rawBest?.id,
           continued.input.centerActivity.continuedEdgeAfkTargets[0]?.userId
         ].join('|');
-      })(),
-      want: '9678|9678|21|104400|8400|4305||afk-finish-commitment|afk-finish-commitment|19677|'
-    },
-    {
-      name: 'browserless missing target keeps bounded hold while visible ineligible targets release',
-      got: (() => {
+      }, '9678|9678|21|104400|8400|4305||afk-finish-commitment|afk-finish-commitment|19677|'),
+    checkCase('browserless missing target keeps bounded hold while visible ineligible targets release',
+      () => {
         const evaluateRelease = targetPatch => {
           const adapter = createBrowserlessDecisionAdapter({
             controlMode: 'profit-live',
@@ -12016,9 +10809,9 @@ async function runSelfTest() {
             realtime: {
               tick,
               frameAgeMs: 0,
-              self: fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: selfX, y: 0, hp: 100, max_hp: 100 }),
+              self: fullStamina5s(nativeSelfFixture(selfX, 0)),
               entities: [
-                fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: selfX, y: 0, hp: 100, max_hp: 100 }),
+                fullStamina5s(nativeSelfFixture(selfX, 0)),
                 ...targets,
                 fullStamina5s({ entity_id: 3, user_id: 44, name: 'fallback', x: 60000, y: 0, hp: 100, max_hp: 100, current_join_mode: 'Passive', drop: 20 })
               ],
@@ -12050,12 +10843,9 @@ async function runSelfTest() {
           evaluateRelease({ invulnerable_remaining_ms: 5000 }),
           evaluateRelease({ life: 'Dead', hp: 0 })
         ].join('|');
-      })(),
-      want: '33|44|33|44'
-    },
-    {
-      name: 'browserless edge continuation remains eligible without blocking a confirmed better target',
-      got: (() => {
+      }, '33|44|33|44'),
+    checkCase('browserless edge continuation remains eligible without blocking a confirmed better target',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({
           controlMode: 'profit-live',
           combatEnabled: false,
@@ -12072,9 +10862,9 @@ async function runSelfTest() {
           realtime: {
             tick,
             frameAgeMs: 0,
-            self: fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: tick === 1 ? 99000 : 101000, y: 0, hp: 100, max_hp: 100 }),
+            self: fullStamina5s(nativeSelfFixture(tick === 1 ? 99000 : 101000, 0)),
             entities: [
-              fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: tick === 1 ? 99000 : 101000, y: 0, hp: 100, max_hp: 100 }),
+              fullStamina5s(nativeSelfFixture(tick === 1 ? 99000 : 101000, 0)),
               fullStamina5s({ entity_id: 2, user_id: 33, name: 'edge', x: 104000, y: 0, hp: 100, max_hp: 100, current_join_mode: 'Passive', drop: 10 }),
               ...(includeBetter ? [fullStamina5s({ entity_id: 3, user_id: 44, name: 'better', x: 60000, y: 0, hp: 100, max_hp: 100, current_join_mode: 'Passive', drop: 1000 })] : [])
             ],
@@ -12097,12 +10887,9 @@ async function runSelfTest() {
           confirmed.profit.switch?.switchAllowed,
           confirmed.action.target?.centerActivityEdge?.continued === true
         ].join('|');
-      })(),
-      want: '33|33|1|33|2|44|true|false'
-    },
-    {
-      name: 'browserless profit oscillation config locks A-B-A while safety and combat still preempt',
-      got: (() => {
+      }, '33|33|1|33|2|44|true|false'),
+    checkCase('browserless profit oscillation config locks A-B-A while safety and combat still preempt',
+      () => {
         const adapterOptions = {
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -12131,11 +10918,7 @@ async function runSelfTest() {
           });
           return {
             userId: 7,
-            realtime: {
-              tick,
-              frameAgeMs: 0,
-              self,
-              entities: [
+            realtime: testRealtime(tick, self, [
                 self,
                 fullStamina5s({
                   entity_id: 2,
@@ -12160,10 +10943,7 @@ async function runSelfTest() {
                   drop: bDrop
                 }),
                 ...extraEntities
-              ],
-              bullets: [],
-              coinDrops: []
-            },
+              ]),
             fallback: { tick, frameAgeMs: 0, entities: [], coinDrops: [], messages: [] }
           };
         };
@@ -12239,23 +11019,17 @@ async function runSelfTest() {
           combat.action.band,
           combat.action.reason
         ].join('|');
-      })(),
-      want: '8|9|8|2|2000|true|5000|8|true|9|lock-expired|8|1|8001|false|safety|avoid-invulnerable-target|combat|combat-live-realtime'
-    },
-    {
-      name: 'browserless profit lock keeps a complete current target after its paired coin disappears',
-      got: (() => {
+      },
+      '8|9|8|2|2000|true|5000|8|true|9|lock-expired|8|1|8001|false|safety|avoid-invulnerable-target|combat|combat-live-realtime'),
+    checkCase('browserless profit lock keeps a complete current target after its paired coin disappears',
+      () => {
         const self = fullStamina5s({ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100 });
         const stateAt = (tick, x) => ({
           userId: 7,
-          realtime: {
-            tick, frameAgeMs: 0, self,
-            entities: [self, {
+          realtime: testRealtime(tick, self, [self, {
               entity_id: 2, user_id: 8, name: 'known-player', x, y: 0, vx: 20,
               hp: 30, max_hp: 100, current_join_mode: 'Active', drop: 30
-            }],
-            bullets: [], coinDrops: []
-          },
+            }]),
           fallback: { tick, frameAgeMs: 0, entities: [], coinDrops: [], messages: [] }
         });
         const options = {
@@ -12293,12 +11067,9 @@ async function runSelfTest() {
           && decision.action.opportunityChoice?.oscillationLocked === true
           && applied.reason === 'profit-easy-kill-seek'
           && commands.length === 1 && commands[0].kind === 'velocity' && commands[0].dx > 0;
-      })(),
-      want: true
-    },
-    {
-      name: 'browserless realtime safety preemption does not impose a center-coordinate filter afterward',
-      got: (() => {
+      }, true),
+    checkCase('browserless realtime safety preemption does not impose a center-coordinate filter afterward',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({
           controlMode: 'profit-live',
           combatEnabled: false,
@@ -12314,9 +11085,9 @@ async function runSelfTest() {
           realtime: {
             tick,
             frameAgeMs: 0,
-            self: fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: tick === 1 ? 99000 : 101000, y: 0, hp: 100, max_hp: 100 }),
+            self: fullStamina5s(nativeSelfFixture(tick === 1 ? 99000 : 101000, 0)),
             entities: [
-              fullStamina5s({ entity_id: 1, user_id: 7, name: 'self', x: tick === 1 ? 99000 : 101000, y: 0, hp: 100, max_hp: 100 }),
+              fullStamina5s(nativeSelfFixture(tick === 1 ? 99000 : 101000, 0)),
               fullStamina5s({ entity_id: 2, user_id: 33, name: 'edge', x: 104000, y: 0, hp: 50, max_hp: 100, current_join_mode: 'Passive', drop: 30 }),
               fullStamina5s({ entity_id: 3, user_id: 44, name: 'fallback', x: 60000, y: 0, hp: 100, max_hp: 100, current_join_mode: 'Passive', drop: 20 }),
               ...(threatVisible ? [fullStamina5s({
@@ -12352,20 +11123,17 @@ async function runSelfTest() {
           after.input.centerActivity.edgeContinuedAfkTargets,
           after.input.centerActivity.filteredAfkTargetDetails.find(item => item.userId === 33)?.reason
         ].join('|');
-      })(),
-      want: '33|safety|avoid-invulnerable-target|0|33|0|'
-    },
-    {
-      name: 'browserless decision rejects outside high-value coin between the 1000m timer and 1300m hard boundary',
-      got: (() => {
+      }, '33|safety|avoid-invulnerable-target|0|33|0|'),
+    checkCase('browserless decision rejects outside high-value coin between the 1000m timer and 1300m hard boundary',
+      () => {
         const decision = buildBrowserlessDecision({
           userId: 7,
           realtime: {
             tick: 59,
             frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 120000, y: 40000, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(120000, 40000),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 120000, y: 40000, hp: 100, max_hp: 100 },
+              nativeSelfFixture(120000, 40000),
               fullStamina5s({ entity_id: 2, user_id: 8, name: 'outside-afk', x: 125000, y: 40000, hp: 80, current_join_mode: 'Passive', drop: 50 })
             ],
             bullets: [],
@@ -12387,12 +11155,9 @@ async function runSelfTest() {
           decision.input.dataGaps.includes('center-afk-targets-filtered'),
           decision.input.dataGaps.includes('center-realtime-coins-filtered')
         ].join('|');
-      })(),
-      want: 'profit-candidate|profit|best-opportunity||||false|false'
-    },
-    {
-      name: 'browserless decision keeps the 1000m outside-center no-profit timer without a special wait action',
-      got: (() => {
+      }, 'profit-candidate|profit|best-opportunity||||false|false'),
+    checkCase('browserless decision keeps the 1000m outside-center no-profit timer without a special wait action',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({
           controlMode: 'profit-live',
           browserlessCenterActivityRadiusCm: 100000,
@@ -12401,14 +11166,7 @@ async function runSelfTest() {
         });
         const state = tick => ({
           userId: 7,
-          realtime: {
-            tick,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 120000, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 120000, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: []
-          },
+          realtime: testRealtime(tick, nativeSelfFixture(120000, 0), [nativeSelfFixture(120000, 0)], 100),
           fallback: { tick, frameAgeMs: 100, entities: [], coinDrops: [], messages: [] }
         });
         const started = adapter.decide(state(60), { nowMs: 1000 });
@@ -12431,15 +11189,13 @@ async function runSelfTest() {
           safety.shouldLeave,
           safety.detail.decision.reloginDelayMs
         ].join('|');
-      })(),
-      want: 'no-profitable-candidate|wait|no-profitable-candidate|179999|leave|safety|outside-center-idle-timeout-leave|true|30000|180000|1000|outside-center-idle-timeout-leave|true|30000'
-    },
-    {
-      // Reconstruction of the 2026-08-28 00:11 CST chase that lost a drop-179
-      // AFK player 1517m away while the login point sat 835m from the same
-      // target. Coordinates, drop and login point are the logged values.
-      name: 'browserless decision relogs when the login point is materially closer than the current approach start',
-      got: (() => {
+      },
+      'no-profitable-candidate|wait|no-profitable-candidate|179999|leave|safety|outside-center-idle-timeout-leave|true|30000|180000|1000|outside-center-idle-timeout-leave|true|30000'),
+    // Reconstruction of the 2026-08-28 00:11 CST chase that lost a drop-179
+    // AFK player 1517m away while the login point sat 835m from the same
+    // target. Coordinates, drop and login point are the logged values.
+    checkCase('browserless decision relogs when the login point is materially closer than the current approach start',
+      () => {
         const nowMs = 1000000;
         const self = {
           entity_id: 1,
@@ -12454,7 +11210,7 @@ async function runSelfTest() {
         };
         const state = {
           userId: 7,
-          realtime: { tick: 60, frameAgeMs: 100, self, entities: [self], bullets: [], coinDrops: [] },
+          realtime: testRealtime(60, self, [self], 100),
           fallback: { tick: 60, frameAgeMs: 100, entities: [], coinDrops: [], messages: [] }
         };
         const baseOptions = {
@@ -12559,8 +11315,8 @@ async function runSelfTest() {
           disabled.action.kind,
           disabled.loginPointReloginShortcut.blockReason
         ].join('|');
-      })(),
-      want: [
+      },
+      [
         'seek-remote-player',
         'leave|safety|login-point-relogin-shortcut-leave|1000|6502',
         '151694|83510|68184|immediate-high-self-hp|59773',
@@ -12569,11 +11325,9 @@ async function runSelfTest() {
         'seek-remote-player|session-limit',
         'seek-remote-player|login-cooldown',
         'seek-remote-player|disabled'
-      ].join('|')
-    },
-    {
-      name: 'browserless state file carries the login-point relogin shortcut day budget',
-      got: (() => {
+      ].join('|')),
+    checkCase('browserless state file carries the login-point relogin shortcut day budget',
+      () => {
         const fresh = defaultBrowserlessState();
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-login-shortcut-'));
         const file = path.join(dir, 'state.json');
@@ -12605,12 +11359,9 @@ async function runSelfTest() {
           invalid.runner.loginPointReloginShortcut.lastTriggeredAt,
           invalid.runner.loginPointReloginShortcut.lastSummary === null
         ].join('|');
-      })(),
-      want: 'true|0|true|2026-08-28|3|1756339879527|68184|0|0|true'
-    },
-    {
-      name: 'browserless center hard boundary permits only large coins inside the target center radius',
-      got: (() => {
+      }, 'true|0|true|2026-08-28|3|1756339879527|68184|0|0|true'),
+    checkCase('browserless center hard boundary permits only large coins inside the target center radius',
+      () => {
         const options = {
           controlMode: 'profit-live',
           combatEnabled: false,
@@ -12619,7 +11370,7 @@ async function runSelfTest() {
           browserlessCenterActivityRadiusCm: 100000
         };
         const state = (tick, selfX, coins) => {
-          const self = { entity_id: 1, user_id: 7, name: 'self', x: selfX, y: 0, hp: 100, max_hp: 100 };
+          const self = nativeSelfFixture(selfX, 0);
           return {
             userId: 7,
             realtime: { tick, frameAgeMs: 0, self, entities: [self], bullets: [], coinDrops: coins, coinDropsObserved: true },
@@ -12648,12 +11399,10 @@ async function runSelfTest() {
           afterPickup.reason,
           afterPickup.action.shouldLeave
         ].join('|');
-      })(),
-      want: 'false||outside-center-hard-boundary-leave|true|seek-coin|10|true|outside-center-hard-boundary-leave|true'
-    },
-    {
-      name: 'browserless realtime hard boundary exits combat but continues a visible large coin within the center',
-      got: (() => {
+      },
+      'false||outside-center-hard-boundary-leave|true|seek-coin|10|true|outside-center-hard-boundary-leave|true'),
+    checkCase('browserless realtime hard boundary exits combat but continues a visible large coin within the center',
+      () => {
         const options = {
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -12679,12 +11428,12 @@ async function runSelfTest() {
         const highStateful = {};
         const high = buildBrowserlessRealtimeControlDecision({
           userId: 7,
-          realtime: { tick: 2, frameAgeMs: 0, self, entities: [self], bullets: [], coinDrops: [{ drop_id: 'large', amount: 10, x: 100000, y: 0 }] },
+          realtime: testRealtime(2, self, [self], 0, [{ drop_id: 'large', amount: 10, x: 100000, y: 0 }]),
           fallback: { tick: 2, frameAgeMs: 0, entities: [], coinDrops: [], messages: [] }
         }, highStateful, { ...options, nowMs: 2000 });
         const missing = buildBrowserlessRealtimeControlDecision({
           userId: 7,
-          realtime: { tick: 3, frameAgeMs: 0, self, entities: [self], bullets: [], coinDrops: [] },
+          realtime: testRealtime(3, self, [self]),
           fallback: { tick: 3, frameAgeMs: 0, entities: [], coinDrops: [], messages: [] }
         }, highStateful, { ...options, nowMs: 3000 });
         return [
@@ -12696,12 +11445,9 @@ async function runSelfTest() {
           missing.reason,
           missing.action.shouldLeave
         ].join('|');
-      })(),
-      want: 'outside-center-hard-boundary-leave|true|seek-coin|10|true|outside-center-hard-boundary-leave|true'
-    },
-    {
-      name: 'browserless profit pursuit is not suppressed by target coordinates outside the former center limit',
-      got: (() => {
+      }, 'outside-center-hard-boundary-leave|true|seek-coin|10|true|outside-center-hard-boundary-leave|true'),
+    checkCase('browserless profit pursuit is not suppressed by target coordinates outside the former center limit',
+      () => {
         const stateful = {
           combatTarget: {
             id: 8,
@@ -12747,12 +11493,9 @@ async function runSelfTest() {
           decision.action.target?.userId,
           stateful.combatTarget !== null
         ].join('|');
-      })(),
-      want: 'combat-live|combat-live-realtime|true|true|8|true'
-    },
-    {
-      name: 'browserless profit pursuit keeps finishing within one attack range beyond center',
-      got: (() => {
+      }, 'combat-live|combat-live-realtime|true|true|8|true'),
+    checkCase('browserless profit pursuit keeps finishing within one attack range beyond center',
+      () => {
         const stateful = {
           combatTarget: {
             id: 8,
@@ -12801,12 +11544,9 @@ async function runSelfTest() {
           decision.action.target?.userId,
           !stateful.profitPursuitSuppressions?.['8']
         ].join('|');
-      })(),
-      want: 'combat-live|combat-live-realtime|true|true|8|true'
-    },
-    {
-      name: 'browserless medium-hp non-primary attacker stays defensive secondary without hp-gap exit',
-      got: (() => {
+      }, 'combat-live|combat-live-realtime|true|true|8|true'),
+    checkCase('browserless medium-hp non-primary attacker stays defensive secondary without hp-gap exit',
+      () => {
         const stateful = {};
         const decision = buildBrowserlessDecision({
           userId: 7,
@@ -12841,12 +11581,9 @@ async function runSelfTest() {
           decision.combat.dangerousTargetCooldown === null,
           !stateful.dangerousCombatTargets?.['8']
         ].join('|');
-      })(),
-      want: 'combat-live|combat-live-realtime|false|secondary|true|true'
-    },
-    {
-      name: 'browserless severe low-target cumulative reversal exits and remembers target for five minutes',
-      got: (() => {
+      }, 'combat-live|combat-live-realtime|false|secondary|true|true'),
+    checkCase('browserless severe low-target cumulative reversal exits and remembers target for five minutes',
+      () => {
         const stateful = {
           combatTarget: {
             id: 8,
@@ -12922,12 +11659,10 @@ async function runSelfTest() {
             ? stateful.dangerousCombatTargets['8'].until - 62001
             : ''
         ].join('|');
-      })(),
-      want: 'safety-exit|combat-exit-poor-exchange|true|true|true|severe-cumulative-reversal|3.5|combat-exit-poor-exchange|300000'
-    },
-    {
-      name: 'browserless dangerous target cooldown suppresses AFK profit but keeps defensive admission behind first dodge',
-      got: (() => {
+      },
+      'safety-exit|combat-exit-poor-exchange|true|true|true|severe-cumulative-reversal|3.5|combat-exit-poor-exchange|300000'),
+    checkCase('browserless dangerous target cooldown suppresses AFK profit but keeps defensive admission behind first dodge',
+      () => {
         const profitStateful = {
           dangerousCombatTargets: {
             8: { reason: 'combat-hp-disadvantage-leave', targetId: '8', at: 1000, until: 601000 }
@@ -12939,9 +11674,9 @@ async function runSelfTest() {
           realtime: {
             tick: 62,
             frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(0, 0),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(0, 0),
               fullStamina5s({ entity_id: 2, user_id: 8, name: 'cooldown-afk', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 50 })
             ],
             bullets: []
@@ -12989,12 +11724,9 @@ async function runSelfTest() {
           combatDecision.action.target.userId,
           combatDecision.combat.actionEligible
         ].join('|');
-      })(),
-      want: 'wait|no-profitable-candidate|true|true|flee|incoming-bullet-dodge|8|true'
-    },
-    {
-      name: 'browserless low-damage retreating fighter uses progressive close without target cooldown',
-      got: (() => {
+      }, 'wait|no-profitable-candidate|true|true|flee|incoming-bullet-dodge|8|true'),
+    checkCase('browserless low-damage retreating fighter uses progressive close without target cooldown',
+      () => {
         const finishedEngagements = [];
         const easyKillPlayerTracker = {
           status: () => ({ players: [], blockedUserIds: [], engagements: [] }),
@@ -13058,12 +11790,10 @@ async function runSelfTest() {
           stateful.dangerousCombatTargets?.['8']?.reason || '',
           finishedEngagements.length
         ].join('|');
-      })(),
-      want: 'combat-live|true|close-pressure|profit-pursuit-close-pressure|false|combat-close-pressure-approach|5000|8|||0'
-    },
-    {
-      name: 'browserless progressive close ownership supersedes one-cycle economic release and preserves threat reentry',
-      got: (() => {
+      },
+      'combat-live|true|close-pressure|profit-pursuit-close-pressure|false|combat-close-pressure-approach|5000|8|||0'),
+    checkCase('browserless progressive close ownership supersedes one-cycle economic release and preserves threat reentry',
+      () => {
         const stateful = {
           combatTarget: {
             id: 8,
@@ -13191,12 +11921,10 @@ async function runSelfTest() {
           reentry.combat.profitPursuitSuppression === null,
           !stateful.profitPursuitSuppressions?.['8']
         ].join('|');
-      })(),
-      want: 'non-threat-economic-progressive-close-excluded|profit-pursuit-close-pressure|true||false|false|safety-exit|8|true|true'
-    },
-    {
-      name: 'browserless sub-minute non-threat combat remains live under progressive close policy',
-      got: (() => {
+      },
+      'non-threat-economic-progressive-close-excluded|profit-pursuit-close-pressure|true||false|false|safety-exit|8|true|true'),
+    checkCase('browserless sub-minute non-threat combat remains live under progressive close policy',
+      () => {
         const stateful = {
           combatTarget: {
             id: 8,
@@ -13267,12 +11995,9 @@ async function runSelfTest() {
           Boolean(decision.combat.shooting.fireAuthorizationClass),
           Boolean(decision.combat.shooting.finalFireBlocker)
         ].join('|');
-      })(),
-      want: 'combat-live|true|false|false|true|true|true|true|true'
-    },
-    {
-      name: 'browserless Eason-shaped pursuit uses cumulative metrics despite frame-local engagement age',
-      got: (() => {
+      }, 'combat-live|true|false|false|true|true|true|true|true'),
+    checkCase('browserless Eason-shaped pursuit uses cumulative metrics despite frame-local engagement age',
+      () => {
         const stateful = {
           combatTarget: {
             id: 19677,
@@ -13359,12 +12084,9 @@ async function runSelfTest() {
           stateful.combatTarget?.id,
           stateful.profitPursuitSuppressions?.['19677']?.reason || ''
         ].join('|');
-      })(),
-      want: 'combat-live|false|true|200|normal-combat|60000|||combat-retreating-fighter-close|true|19677|'
-    },
-    {
-      name: 'browserless close pressure releases a visible target beyond disengage range',
-      got: (() => {
+      }, 'combat-live|false|true|200|normal-combat|60000|||combat-retreating-fighter-close|true|19677|'),
+    checkCase('browserless close pressure releases a visible target beyond disengage range',
+      () => {
         const stateful = {
           combatTarget: {
             id: 19677,
@@ -13446,12 +12168,9 @@ async function runSelfTest() {
           decision.action?.kind || '',
           decision.action?.target?.userId || 'no-target'
         ].join('|');
-      })(),
-      want: 'true|false|false|combat-live|19677'
-    },
-    {
-      name: 'browserless recent AFK commitment blocks takeover while five-second stamina does not',
-      got: (() => {
+      }, 'true|false|false|combat-live|19677'),
+    checkCase('browserless recent AFK commitment blocks takeover while five-second stamina does not',
+      () => {
         const nowMs = 2446;
         const self = fullStamina5s({
           entity_id: 209,
@@ -13571,12 +12290,9 @@ async function runSelfTest() {
           synced,
           syncedDecision.combat?.contactEntryGuard?.movementOnly === true
         ].join('|');
-      })(),
-      want: 'true|recent-afk-attack-commitment||false|1|19677|defensive|false|true|true'
-    },
-    {
-      name: 'browserless established close pressure keeps combat priority over realtime high-value loot',
-      got: (() => {
+      }, 'true|recent-afk-attack-commitment||false|1|19677|defensive|false|true|true'),
+    checkCase('browserless established close pressure keeps combat priority over realtime high-value loot',
+      () => {
         const stateful = {
           combatTarget: {
             id: 19677,
@@ -13713,12 +12429,10 @@ async function runSelfTest() {
           defensive.input.loot.blockedReason,
           defensive.input.loot.ordinaryProfitClosePressure
         ].join('|');
-      })(),
-      want: 'combat-live|combat-live-realtime||normal-combat||valuable|false|false|combat-live|established-higher-value-combat|'
-    },
-    {
-      name: 'browserless close pressure hard-locks planner over recovery coin and stale easy-kill approach',
-      got: (() => {
+      },
+      'combat-live|combat-live-realtime||normal-combat||valuable|false|false|combat-live|established-higher-value-combat|'),
+    checkCase('browserless close pressure hard-locks planner over recovery coin and stale easy-kill approach',
+      () => {
         const stateful = {
           combatTarget: {
             id: 19677,
@@ -13827,12 +12541,9 @@ async function runSelfTest() {
           stateful.easyKillApproach === null,
           Object.keys(stateful.easyKillTargetSuppressions || {}).length
         ].join('|');
-      })(),
-      want: 'combat-live|false|engaged-defensive-combat-stick|normal-combat|false|true|false|true|true|0'
-    },
-    {
-      name: 'browserless accepted no-damage shots can enter close pressure before the duration boundary without clearing aim',
-      got: (() => {
+      }, 'combat-live|false|engaged-defensive-combat-stick|normal-combat|false|true|false|true|true|0'),
+    checkCase('browserless accepted no-damage shots can enter close pressure before the duration boundary without clearing aim',
+      () => {
         const run = nowMs => {
           const stateful = {
             combatTarget: {
@@ -13903,12 +12614,9 @@ async function runSelfTest() {
           at.decision.combat.profitPursuitSuppression?.suppressed ?? '',
           at.stateful.profitPursuitSuppressions?.['8']?.reason || ''
         ].join('|');
-      })(),
-      want: 'close-pressure|close-pressure|true|8|8|8|profit-pursuit-close-pressure|false|'
-    },
-    {
-      name: 'browserless close pressure uses ballistic spacing deterministic strafe and trajectory dodge',
-      got: (() => {
+      }, 'close-pressure|close-pressure|true|8|8|8|profit-pursuit-close-pressure|false|'),
+    checkCase('browserless close pressure uses ballistic spacing deterministic strafe and trajectory dodge',
+      () => {
         const self = { user_id: 7, x: 0, y: 0, vx: 0, vy: 0, hp: 100 };
         const target = { user_id: 8, x: 5000, y: 0, vx: 0, vy: 50, hp: 100, distance: 5000, active: true };
         const combatTargetState = {
@@ -13977,12 +12685,10 @@ async function runSelfTest() {
           bullet.movementArbitration?.source,
           bullet.dodge?.applied
         ].join('|');
-      })(),
-      want: 'close-pressure-deterministic-strafe|5000|false|true|true|true|combat-close-pressure-separate|-1|true|true|true|false|0|safe-dodge|strategic-safe|true'
-    },
-    {
-      name: 'browserless close pressure keeps Eason-shaped exchange but preserves hard hp exit',
-      got: (() => {
+      },
+      'close-pressure-deterministic-strafe|5000|false|true|true|true|combat-close-pressure-separate|-1|true|true|true|false|0|safe-dodge|strategic-safe|true'),
+    checkCase('browserless close pressure keeps Eason-shaped exchange but preserves hard hp exit',
+      () => {
         const easonState = {
           combatTarget: {
             id: 8,
@@ -14083,12 +12789,10 @@ async function runSelfTest() {
           hardExit.combatPhase.phase,
           hardExit.exit?.reason
         ].join('|');
-      })(),
-      want: 'close-pressure|close-pressure|false|false|true|true|false|true|false|true|standard-combat-fire|none|close-pressure|combat-low-hp-disadvantage-leave'
-    },
-    {
-      name: 'browserless action adapter pre-approaches AFK target before shooting',
-      got: (() => {
+      },
+      'close-pressure|close-pressure|false|false|true|true|false|true|false|true|standard-combat-fire|none|close-pressure|combat-low-hp-disadvantage-leave'),
+    checkCase('browserless action adapter pre-approaches AFK target before shooting',
+      () => {
         const farCommands = [];
         const farSelf = {
           entity_id: 1,
@@ -14199,12 +12903,10 @@ async function runSelfTest() {
           full.movement.fullAttack,
           fullCommands.join(',')
         ].join('|');
-      })(),
-      want: 'profit-attack|afk-fire-delay-own-kill-before-near|true|20|profit-afk-attack-approach|vel 1 0|true|profit-attack|true|profit-afk-attack-approach|false|true|profit-attack|profit-afk-attack-hold|true|vel 0 0,shoot 900 0 0 0'
-    },
-    {
-      name: 'browserless action adapter never fires while profit target remains invulnerable',
-      got: (() => {
+      },
+      'profit-attack|afk-fire-delay-own-kill-before-near|true|20|profit-afk-attack-approach|vel 1 0|true|profit-attack|true|profit-afk-attack-approach|false|true|profit-attack|profit-afk-attack-hold|true|vel 0 0,shoot 900 0 0 0'),
+    checkCase('browserless action adapter never fires while profit target remains invulnerable',
+      () => {
         const approachCommands = [];
         const approachAdapter = createBrowserlessActionAdapter({
           now: () => 1200 + approachCommands.length * 200,
@@ -14268,12 +12970,10 @@ async function runSelfTest() {
           waitCommands.join(','),
           !approachCommands.includes('shoot') && !waitCommands.includes('shoot')
         ].join('|');
-      })(),
-      want: 'velocity|profit-invulnerable-target-approach|vel 1 0|velocity|profit-invulnerable-target-approach|vel 1 0|true'
-    },
-    {
-      name: 'browserless action adapter preserves snapshot invulnerability when realtime profit target omits protection fields',
-      got: (() => {
+      },
+      'velocity|profit-invulnerable-target-approach|vel 1 0|velocity|profit-invulnerable-target-approach|vel 1 0|true'),
+    checkCase('browserless action adapter preserves snapshot invulnerability when realtime profit target omits protection fields',
+      () => {
         let t = 1000;
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
@@ -14341,12 +13041,9 @@ async function runSelfTest() {
           releasedResult.target?.invulnerableMetadataAuthority,
           commands.filter(item => item === 'shoot').length
         ].join('|');
-      })(),
-      want: 'velocity|profit-invulnerable-target-approach|true|5550|snapshot|0|profit-attack|false|0|realtime|1'
-    },
-    {
-      name: 'browserless profit live releases non-attacking former AFK target for better primary profit',
-      got: (() => {
+      }, 'velocity|profit-invulnerable-target-approach|true|5550|snapshot|0|profit-attack|false|0|realtime|1'),
+    checkCase('browserless profit live releases non-attacking former AFK target for better primary profit',
+      () => {
         const decisionAdapter = createBrowserlessDecisionAdapter({
           userId: 7,
           controlMode: 'profit-live',
@@ -14363,28 +13060,18 @@ async function runSelfTest() {
           }
         });
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
+        store.ingestFrame(testPos(59, [
             { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'runner-afk', x: 4900, y: 0, hp: 80, current_join_mode: 'Passive', drop: 12 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
+          ]), { receivedAtMs: 1000 });
         const first = decisionAdapter.decide(store.getState(1200), { nowMs: 1200 });
         const actionResult = actionAdapter.applyDecision(store.getState(1200), first);
         decisionAdapter.observeActionResult(actionResult, first, { nowMs: 1300 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
+        store.ingestFrame(testPos(60, [
             { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'runner-afk', x: 6200, y: 0, hp: 80, current_join_mode: 'Passive', drop: 12 }),
             fullStamina5s({ entity_id: 3, user_id: 9, name: 'other-afk', x: 40000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 99 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1500 });
+          ]), { receivedAtMs: 1500 });
         const second = decisionAdapter.decide(store.getState(1600), { nowMs: 1600 });
         return [
           first.kind,
@@ -14397,12 +13084,9 @@ async function runSelfTest() {
           second.combat.target?.combatEngagement?.reengage,
           second.profit.best?.target?.userId
         ].join('|');
-      })(),
-      want: 'profit-candidate|profit-attack|true|profit-candidate|profit|9|||'
-    },
-    {
-      name: 'browserless stationary AFK attack seed keeps approaching until full attack range',
-      got: (() => {
+      }, 'profit-candidate|profit-attack|true|profit-candidate|profit|9|||'),
+    checkCase('browserless stationary AFK attack seed keeps approaching until full attack range',
+      () => {
         const decisionAdapter = createBrowserlessDecisionAdapter({
           userId: 7,
           controlMode: 'profit-live',
@@ -14420,15 +13104,10 @@ async function runSelfTest() {
           }
         });
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
+        store.ingestFrame(testPos(60, [
             { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'stationary-afk', x: 9585, y: 0, hp: 80, current_join_mode: 'Passive', drop: 12 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
+          ]), { receivedAtMs: 1000 });
         const firstState = store.getState(1200);
         const first = decisionAdapter.decide(firstState, { nowMs: 1200 });
         const firstResult = actionAdapter.applyDecision(firstState, first);
@@ -14444,15 +13123,10 @@ async function runSelfTest() {
             shooting: { pendingShots: [], expiredShots: [] }
           }
         });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 70,
-          entities: [
+        store.ingestFrame(testPos(70, [
             { entity_id: 1, user_id: 7, name: 'self', x: 583, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'stationary-afk', x: 9585, y: 0, hp: 80, current_join_mode: 'Passive', drop: 12 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1500 });
+          ]), { receivedAtMs: 1500 });
         const secondState = store.getState(1600);
         const second = decisionAdapter.decide(secondState, { nowMs: 1600 });
         const secondResult = actionAdapter.applyDecision(secondState, second);
@@ -14472,12 +13146,10 @@ async function runSelfTest() {
           Math.round(second.action.target.distance),
           decisionAdapter.getState().combatTarget?.originIntent || ''
         ].join('|');
-      })(),
-      want: 'profit-candidate|profit-attack|profit-afk-attack-approach|profit-candidate|profit|attack|8|true|profit-attack|profit-afk-attack-approach|false|9002|afk-profit'
-    },
-    {
-      name: 'browserless action shoot records attack history for post-attack logic',
-      got: (() => {
+      },
+      'profit-candidate|profit-attack|profit-afk-attack-approach|profit-candidate|profit|attack|8|true|profit-attack|profit-afk-attack-approach|false|9002|afk-profit'),
+    checkCase('browserless action shoot records attack history for post-attack logic',
+      () => {
         const decisionAdapter = createBrowserlessDecisionAdapter({ userId: 7, controlMode: 'profit-live' });
         const commands = [];
         const actionAdapter = createBrowserlessActionAdapter({
@@ -14490,16 +13162,11 @@ async function runSelfTest() {
           }
         });
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(60, [
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'afk', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 12 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        const decision = decisionAdapter.decide(store.getState(1200), { nowMs: 1200, controlMode: 'profit-live' });
+          ]), { receivedAtMs: 1000 });
+        const decision = decisionAdapter.decide(store.getState(1200), liveDecisionOptions());
         const actionResult = actionAdapter.applyDecision(store.getState(1200), decision);
         const recorded = decisionAdapter.observeActionResult(actionResult, decision, { nowMs: 1400 });
         const state = decisionAdapter.getState();
@@ -14513,12 +13180,9 @@ async function runSelfTest() {
           state.attackHistory[0].id,
           commands.some(item => item.startsWith('shoot '))
         ].join('|');
-      })(),
-      want: 'profit-attack|true|8|attack|12|1|8|true'
-    },
-    {
-      name: 'browserless profit live waits at resolved post-attack target before drop appears',
-      got: (() => {
+      }, 'profit-attack|true|8|attack|12|1|8|true'),
+    checkCase('browserless profit live waits at resolved post-attack target before drop appears',
+      () => {
         const stateful = {
           attackHistory: [{
             id: 8,
@@ -14532,18 +13196,7 @@ async function runSelfTest() {
             afk: true
           }]
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(60, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100)), stateful, {
           nowMs: 1600,
           controlMode: 'profit-live',
           postAttackDropWaitMs: 1000,
@@ -14559,12 +13212,9 @@ async function runSelfTest() {
           decision.action.target.distance,
           decision.action.target.postAttackTarget.drop
         ].join('|');
-      })(),
-      want: 'post-attack-drop-wait|profit|post-attack-drop-wait-position|8|5000|20'
-    },
-    {
-      name: 'browserless high-HP target disappearance does not start legacy drop wait',
-      got: (() => {
+      }, 'post-attack-drop-wait|profit|post-attack-drop-wait-position|8|5000|20'),
+    checkCase('browserless high-HP target disappearance does not start legacy drop wait',
+      () => {
         const stateful = {
           attackHistory: [{
             id: 8,
@@ -14578,18 +13228,7 @@ async function runSelfTest() {
             afk: true
           }]
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: [{ drop_id: 9, amount: 10, x: 1000, y: 0 }]
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(60, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100, [{ drop_id: 9, amount: 10, x: 1000, y: 0 }])), stateful, {
           nowMs: 1600,
           controlMode: 'profit-live',
           dynamicProfitThresholdEnabled: false,
@@ -14603,12 +13242,9 @@ async function runSelfTest() {
           decision.action.reason !== 'post-attack-drop-wait-position',
           decision.input.postAttackSettlement.selected === null
         ].join('|');
-      })(),
-      want: 'true|true|true'
-    },
-    {
-      name: 'browserless combat-live kill tail blocks transient one-coin route',
-      got: (() => {
+      }, 'true|true|true'),
+    checkCase('browserless combat-live kill tail blocks transient one-coin route',
+      () => {
         const stateful = {
           attackHistory: [{
             id: 9667,
@@ -14625,14 +13261,7 @@ async function runSelfTest() {
         };
         const decision = buildBrowserlessDecision({
           userId: 7,
-          realtime: {
-            tick: 1101447,
-            frameAgeMs: 0,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: []
-          },
+          realtime: testRealtime(1101447, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)]),
           fallback: {
             tick: 1101435,
             frameAgeMs: 581,
@@ -14649,12 +13278,9 @@ async function runSelfTest() {
           postAttackDropWaitStopDistance: 900
         });
         return [decision.kind, decision.reason, decision.action.target.id, decision.action.target.postAttackTarget.drop].join('|');
-      })(),
-      want: 'post-attack-drop-wait|post-attack-drop-wait-position|9667|32'
-    },
-    {
-      name: 'browserless old accepted shot cannot override the current higher-value profit selection',
-      got: (() => {
+      }, 'post-attack-drop-wait|post-attack-drop-wait-position|9667|32'),
+    checkCase('browserless old accepted shot cannot override the current higher-value profit selection',
+      () => {
         const stateful = {
           attackHistory: [{
             id: 2889,
@@ -14692,11 +13318,7 @@ async function runSelfTest() {
         };
         const decision = buildBrowserlessDecision({
           userId: 7,
-          realtime: {
-            tick: 1196781,
-            frameAgeMs: 0,
-            self,
-            entities: [
+          realtime: testRealtime(1196781, self, [
               self,
               {
                 entity_id: 2,
@@ -14712,10 +13334,7 @@ async function runSelfTest() {
                 stamina_5s_remaining_milli: 5169,
                 stamina_5s_limit_milli: 10000
               }
-            ],
-            bullets: [],
-            coinDrops: [{ drop_id: 99, amount: 100, x: 1000, y: 0 }]
-          },
+            ], 0, [{ drop_id: 99, amount: 100, x: 1000, y: 0 }]),
           fallback: { tick: 1196781, frameAgeMs: 0, entities: [], coinDrops: [], messages: [] }
         }, stateful, {
           nowMs: 2000,
@@ -14737,12 +13356,9 @@ async function runSelfTest() {
           decision.combat.activeCombatOpportunity?.blocked === false,
           decision.action.reason !== 'post-attack-drop-wait-position'
         ].join('|');
-      })(),
-      want: 'coin||false|false|true'
-    },
-    {
-      name: 'browserless realtime post-kill settlement suppresses ordinary profit gap',
-      got: (() => {
+      }, 'coin||false|false|true'),
+    checkCase('browserless realtime post-kill settlement suppresses ordinary profit gap',
+      () => {
         const stateful = {
           combatTarget: { id: 9667, name: 'target', x: 4500, y: -1200, drop: 32, hp: 1, at: 1000, lastInRangeAt: 1200 },
           combatMetrics: { targetId: '9667', targetName: 'target', acceptedShots: 35, actualLastShotAt: 1200 }
@@ -14752,8 +13368,8 @@ async function runSelfTest() {
           realtime: {
             tick: 1101447,
             frameAgeMs: 0,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
+            self: nativeSelfFixture(0, 0),
+            entities: [nativeSelfFixture(0, 0)],
             bullets: []
           },
           fallback: {
@@ -14769,12 +13385,9 @@ async function runSelfTest() {
           combatEnabled: true
         });
         return [decision.action.kind, decision.action.reason, decision.action.target.x, decision.action.target.y, decision.input.postKillSettlement.phase, decision.input.postKillSettlement.targetId].join('|');
-      })(),
-      want: 'post-attack-drop-wait|post-kill-settlement-wait|4500|-1200|unconfirmed-tail|9667'
-    },
-    {
-      name: 'browserless realtime tracks self-kill drop after combat target switch',
-      got: (() => {
+      }, 'post-attack-drop-wait|post-kill-settlement-wait|4500|-1200|unconfirmed-tail|9667'),
+    checkCase('browserless realtime tracks self-kill drop after combat target switch',
+      () => {
         const stateful = {
           profitMission: {
             active: true,
@@ -14853,12 +13466,9 @@ async function runSelfTest() {
           second.action.target.amount,
           second.input.postKillSettlement.phase
         ].join('|');
-      })(),
-      want: 'combat-live|drop-pending|combat-live|post-kill-loot-defensive-escort|||drop-visible'
-    },
-    {
-      name: 'browserless realtime high-HP disappearance does not start post-kill wait',
-      got: (() => {
+      }, 'combat-live|drop-pending|combat-live|post-kill-loot-defensive-escort|||drop-visible'),
+    checkCase('browserless realtime high-HP disappearance does not start post-kill wait',
+      () => {
         const stateful = {
           combatTarget: { id: 9667, name: 'target', drop: 32, hp: 80, at: 1000, lastInRangeAt: 1200 },
           combatMetrics: { targetId: '9667', targetName: 'target', acceptedShots: 1, actualLastShotAt: 1200 }
@@ -14868,8 +13478,8 @@ async function runSelfTest() {
           realtime: {
             tick: 1101447,
             frameAgeMs: 0,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
+            self: nativeSelfFixture(0, 0),
+            entities: [nativeSelfFixture(0, 0)],
             bullets: []
           },
           fallback: { tick: 1101435, frameAgeMs: 581, coinDrops: [], messages: [] }
@@ -14884,12 +13494,9 @@ async function runSelfTest() {
           decision.input.postKillSettlement === null,
           stateful.postKillSettlement === null
         ].join('|');
-      })(),
-      want: 'none|true|true'
-    },
-    {
-      name: 'browserless realtime skips known zero-drop post-kill settlement wait',
-      got: (() => {
+      }, 'none|true|true'),
+    checkCase('browserless realtime skips known zero-drop post-kill settlement wait',
+      () => {
         const stateful = {
           postKillSettlement: {
             active: true,
@@ -14912,8 +13519,8 @@ async function runSelfTest() {
           realtime: {
             tick: 735230,
             frameAgeMs: 0,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
+            self: nativeSelfFixture(0, 0),
+            entities: [nativeSelfFixture(0, 0)],
             bullets: []
           },
           fallback: { tick: 735230, frameAgeMs: 0, coinDrops: [], messages: [] }
@@ -14924,12 +13531,9 @@ async function runSelfTest() {
           combatEnabled: true
         });
         return [decision.action?.kind || 'none', decision.action?.reason || 'none', stateful.postKillSettlement === null].join('|');
-      })(),
-      want: 'none|none|true'
-    },
-    {
-      name: 'browserless restart readiness preserves commitments and admits idle work',
-      got: (() => {
+      }, 'none|none|true'),
+    checkCase('browserless restart readiness preserves commitments and admits idle work',
+      () => {
         let nowMs = 1000;
         const coordinator = createRestartDrainCoordinator({ now: () => nowMs, idleStableMs: 500 });
         const commitmentKey = actionTargetKey({ kind: 'combat-live', target: { userId: 9667 } });
@@ -14951,23 +13555,17 @@ async function runSelfTest() {
           restartDrainAllowsDecision({ action: { kind: 'coin', band: 'profit', reason: 'post-kill-drop-priority', target: { id: 'id:300', amount: 10, sourceUserId: 9555, selfKilledPlayerDrop: true } } }, status),
           restartDrainAllowsDecision({ action: { kind: 'coin', band: 'profit', target: { id: 9000, amount: 10 } } }, status)
         ].join('|');
-      })(),
-      want: 'false|true|true|true|false|true|false|false'
-    },
-    {
-      name: 'browserless restart drain interrupts offline loop wait',
-      got: () => (async () => {
+      }, 'false|true|true|true|false|true|false|false'),
+    deferredCase('browserless restart drain interrupts offline loop wait',
+      async () => {
         const coordinator = createRestartDrainCoordinator({ now: () => 1000 });
         const waiting = coordinator.wait(30000, () => new Promise(() => {}));
         coordinator.requestDrain('restart-drain', { commitmentKey: '' });
         const result = await waiting;
         return [result.interrupted, result.reason].join('|');
-      })(),
-      want: 'true|restart-drain'
-    },
-    {
-      name: 'browserless restart drain does not treat its synthetic wait as idle while captured combat remains active',
-      got: (() => {
+      }, 'true|restart-drain'),
+    checkCase('browserless restart drain does not treat its synthetic wait as idle while captured combat remains active',
+      () => {
         let nowMs = 1000;
         const coordinator = createRestartDrainCoordinator({ now: () => nowMs, idleStableMs: 500 });
         coordinator.requestDrain('restart-drain', { commitmentKey: 'player:19677' });
@@ -15013,12 +13611,9 @@ async function runSelfTest() {
           beforeStable.ready,
           ready.ready
         ].join('|');
-      })(),
-      want: 'false|captured-combat-commitment-active|19677|34|false|true|abandonable-idle-task|false|true'
-    },
-    {
-      name: 'browserless restart drain retains captured player profit through defensive and synthetic actions',
-      got: (() => {
+      }, 'false|captured-combat-commitment-active|19677|34|false|true|abandonable-idle-task|false|true'),
+    checkCase('browserless restart drain retains captured player profit through defensive and synthetic actions',
+      () => {
         const mission = {
           active: true,
           type: 'enemy',
@@ -15057,12 +13652,10 @@ async function runSelfTest() {
           released.ready,
           released.reason
         ].join('|');
-      })(),
-      want: 'false|captured-profit-commitment-active|895|41|false|captured-profit-commitment-active|true|abandonable-idle-task'
-    },
-    {
-      name: 'browserless shutdown signals escalate from drain to verified stop to emergency exit',
-      got: (() => {
+      },
+      'false|captured-profit-commitment-active|895|41|false|captured-profit-commitment-active|true|abandonable-idle-task'),
+    checkCase('browserless shutdown signals escalate from drain to verified stop to emergency exit',
+      () => {
         const signal = 'browserless-self-test-signal';
         const calls = [];
         process.removeAllListeners(signal);
@@ -15080,12 +13673,9 @@ async function runSelfTest() {
         process.emit(signal, signal);
         process.removeAllListeners(signal);
         return calls.join('|');
-      })(),
-      want: 'drain:restart-drain|stop:explicit-stop|exit:130'
-    },
-    {
-      name: 'browserless profit live picks matched post-attack player drop',
-      got: (() => {
+      }, 'drain:restart-drain|stop:explicit-stop|exit:130'),
+    checkCase('browserless profit live picks matched post-attack player drop',
+      () => {
         const stateful = {
           attackHistory: [{
             id: 8,
@@ -15100,18 +13690,7 @@ async function runSelfTest() {
             afk: true
           }]
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: [{ drop_id: 'post-drop', amount: 20, x: 5050, y: 0 }]
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(60, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100, [{ drop_id: 'post-drop', amount: 20, x: 5050, y: 0 }])), stateful, {
           nowMs: 1600,
           controlMode: 'profit-live',
           postAttackDropCoinRadius: 3500,
@@ -15126,12 +13705,9 @@ async function runSelfTest() {
           decision.action.postAttackTarget?.drop ?? '',
           decision.action.target.authority
         ].join('|');
-      })(),
-      want: 'coin|profit|post-attack-drop-coin|post-drop|8|20|realtime'
-    },
-    {
-      name: 'browserless post-attack settlement rejects preexisting nearby coin after high-drop target disappears',
-      got: (() => {
+      }, 'coin|profit|post-attack-drop-coin|post-drop|8|20|realtime'),
+    checkCase('browserless post-attack settlement rejects preexisting nearby coin after high-drop target disappears',
+      () => {
         const stateful = {
           attackHistory: [{
             id: 36176,
@@ -15148,18 +13724,14 @@ async function runSelfTest() {
             combat: true
           }]
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 60,
             frameAgeMs: 0,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100 },
             entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100 }],
             bullets: [],
             coinDrops: [{ drop_id: 60, amount: 1, x: 6100, y: 0 }]
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+          }), stateful, {
           nowMs: 1600,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -15171,12 +13743,9 @@ async function runSelfTest() {
           decision.input.postAttackSettlement.selected === null,
           stateful.postAttackSettlements['36176']?.phase || ''
         ].join('|');
-      })(),
-      want: 'true|true|unresolved'
-    },
-    {
-      name: 'browserless post-attack settlement picks newly appeared exact drop over old one-coins',
-      got: (() => {
+      }, 'true|true|unresolved'),
+    checkCase('browserless post-attack settlement picks newly appeared exact drop over old one-coins',
+      () => {
         const stateful = {
           attackHistory: [{
             id: 15822,
@@ -15192,9 +13761,7 @@ async function runSelfTest() {
             afk: true
           }]
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 60,
             frameAgeMs: 0,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100 },
@@ -15205,9 +13772,7 @@ async function runSelfTest() {
               { drop_id: 123, amount: 1, x: 6200, y: 0 },
               { drop_id: 413, amount: 9, x: 6050, y: 0 }
             ]
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+          }), stateful, {
           nowMs: 1600,
           controlMode: 'profit-live',
           dynamicProfitThresholdEnabled: false,
@@ -15220,12 +13785,9 @@ async function runSelfTest() {
           decision.action.postAttackTarget?.matchedCoinKey || '',
           stateful.postAttackSettlement?.matchedCoinEvidence || ''
         ].join('|');
-      })(),
-      want: 'post-attack-drop-coin|413|9|id:413|new-exact-amount'
-    },
-    {
-      name: 'browserless profit live ignores stale post-attack history',
-      got: (() => {
+      }, 'post-attack-drop-coin|413|9|id:413|new-exact-amount'),
+    checkCase('browserless profit live ignores stale post-attack history',
+      () => {
         const stateful = {
           attackHistory: [{
             id: 8,
@@ -15239,18 +13801,7 @@ async function runSelfTest() {
             afk: true
           }]
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(60, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100)), stateful, {
           nowMs: 8000,
           controlMode: 'profit-live',
           postAttackDropWaitMs: 1000,
@@ -15262,23 +13813,13 @@ async function runSelfTest() {
           decision.reason,
           decision.action.postAttackTarget === undefined
         ].join('|');
-      })(),
-      want: 'wait|no-profitable-candidate|true'
-    },
-    {
-      name: 'browserless profit live ignores no-progress snapshot coin and escapes',
-      got: (() => {
+      }, 'wait|no-profitable-candidate|true'),
+    checkCase('browserless profit live ignores no-progress snapshot coin and escapes',
+      () => {
         const stateful = {};
         const state = {
           userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: []
-          },
+          realtime: testRealtime(60, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100),
           fallback: {
             frameAgeMs: 100,
             coinDrops: [{ drop_id: 'stale-snapshot-coin', amount: 1, x: 1000, y: 0 }]
@@ -15307,12 +13848,10 @@ async function runSelfTest() {
           third.reason,
           third.action.target === undefined
         ].join('|');
-      })(),
-      want: 'coin|stale-snapshot-coin|patrol|ignore-stale-coin-no-progress|-1|true|true|7200|wait|no-profitable-candidate|true'
-    },
-    {
-      name: 'browserless pressured high-value loot resets no-progress baseline until pressure clears',
-      got: (() => {
+      },
+      'coin|stale-snapshot-coin|patrol|ignore-stale-coin-no-progress|-1|true|true|7200|wait|no-profitable-candidate|true'),
+    checkCase('browserless pressured high-value loot resets no-progress baseline until pressure clears',
+      () => {
         const stateful = {};
         const makeState = (nowMs, tick, selfX, withBullet) => {
           const self = {
@@ -15418,12 +13957,9 @@ async function runSelfTest() {
           staleAfterRelease.action?.reason,
           Number(stateful.ignoredCoins['id:pressured-high-value'] || 0) > 4600
         ].join('|');
-      })(),
-      want: 'damage-commit|coin|damage-commit|coin|6000|false|true|patrol|ignore-stale-coin-no-progress|true'
-    },
-    {
-      name: 'browserless collected high-value snapshot coin stays suppressed while stale snapshots repeat',
-      got: (() => {
+      }, 'damage-commit|coin|damage-commit|coin|6000|false|true|patrol|ignore-stale-coin-no-progress|true'),
+    checkCase('browserless collected high-value snapshot coin stays suppressed while stale snapshots repeat',
+      () => {
         const options = {
           controlMode: 'profit-live',
           dynamicProfitThresholdEnabled: false,
@@ -15432,14 +13968,7 @@ async function runSelfTest() {
         const adapter = createBrowserlessDecisionAdapter(options);
         const makeState = (tick, selfX, coinDrops) => ({
           userId: 7,
-          realtime: {
-            tick,
-            frameAgeMs: 0,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: selfX, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: selfX, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: []
-          },
+          realtime: testRealtime(tick, nativeSelfFixture(selfX, 0), [nativeSelfFixture(selfX, 0)]),
           fallback: {
             tick,
             frameAgeMs: 0,
@@ -15463,23 +13992,13 @@ async function runSelfTest() {
           stateful.profitMission?.key !== 'coin:id:collected-high-value',
           stateful.ignoredCoins['id:collected-high-value'] > 4000
         ].join('|');
-      })(),
-      want: 'collected-high-value|true|nearby-alternative|nearby-alternative|true|true'
-    },
-    {
-      name: 'browserless ignored high-value mission cannot reenter after stale escape',
-      got: (() => {
+      }, 'collected-high-value|true|nearby-alternative|nearby-alternative|true|true'),
+    checkCase('browserless ignored high-value mission cannot reenter after stale escape',
+      () => {
         const stateful = {};
         const makeState = selfX => ({
           userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: selfX, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: selfX, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: []
-          },
+          realtime: testRealtime(60, nativeSelfFixture(selfX, 0), [nativeSelfFixture(selfX, 0)], 100),
           fallback: {
             frameAgeMs: 100,
             coinDrops: [
@@ -15506,25 +14025,11 @@ async function runSelfTest() {
           fourth.action.target.id,
           stateful.profitMission?.key !== 'coin:id:stale-high-value'
         ].join('|');
-      })(),
-      want: 'stale-high-value|ignore-stale-coin-no-progress|fallback-nearby|true'
-    },
-    {
-      name: 'browserless profit live close stuck coin uses stale escape patrol',
-      got: (() => {
+      }, 'stale-high-value|ignore-stale-coin-no-progress|fallback-nearby|true'),
+    checkCase('browserless profit live close stuck coin uses stale escape patrol',
+      () => {
         const stateful = {};
-        const state = {
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: [{ drop_id: 'close-stuck-coin', amount: 2, x: 1000, y: 0 }]
-          },
-          fallback: { coinDrops: [] }
-        };
+        const state = testPlayerState(testRealtime(60, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100, [{ drop_id: 'close-stuck-coin', amount: 2, x: 1000, y: 0 }]));
         const options = {
           controlMode: 'profit-live',
           closeCoinStuckDistance: 1200,
@@ -15545,29 +14050,15 @@ async function runSelfTest() {
           stateful.staleCoinEscape.id,
           stateful.staleCoinEscape.until
         ].join('|');
-      })(),
-      want: 'patrol|ignore-close-stale-coin|-1|id:close-stuck-coin|600|1|id:close-stuck-coin|2600'
-    },
-    {
-      name: 'browserless profit live picks multi-coin route over single coin',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: [
+      }, 'patrol|ignore-close-stale-coin|-1|id:close-stuck-coin|600|1|id:close-stuck-coin|2600'),
+    checkCase('browserless profit live picks multi-coin route over single coin',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(60, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100, [
               { drop_id: 'route-a', amount: 2, x: 10000, y: 0 },
               { drop_id: 'route-b', amount: 2, x: 10000, y: 2000 },
               { drop_id: 'route-c', amount: 2, x: 10000, y: 4000 },
               { drop_id: 'single', amount: 2, x: 9000, y: -9000 }
-            ]
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ])), {}, {
           nowMs: 1600,
           controlMode: 'profit-live',
           coinMaxDistance: 500,
@@ -15583,12 +14074,10 @@ async function runSelfTest() {
           decision.action.target.coinRoute.legCount,
           decision.action.reason
         ].join('|');
-      })(),
-      want: 'profit-candidate|best-opportunity-coin-route|route-a|route-a,route-b,route-c|6|3|best-opportunity-coin-route'
-    },
-    {
-      name: 'browserless profit live keeps held coin route within switch margin',
-      got: (() => {
+      },
+      'profit-candidate|best-opportunity-coin-route|route-a|route-a,route-b,route-c|6|3|best-opportunity-coin-route'),
+    checkCase('browserless profit live keeps held coin route within switch margin',
+      () => {
         const stateful = {
           opportunityChoice: {
             type: 'coin',
@@ -15601,25 +14090,14 @@ async function runSelfTest() {
             y: 0
           }
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: [
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(60, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100, [
               { drop_id: 'held-a', amount: 2, x: 10000, y: 0 },
               { drop_id: 'held-b', amount: 2, x: 10000, y: 2000 },
               { drop_id: 'held-c', amount: 2, x: 10000, y: 4000 },
               { drop_id: 'new-a', amount: 2, x: 12000, y: 0 },
               { drop_id: 'new-b', amount: 2, x: 12000, y: 2000 },
               { drop_id: 'new-c', amount: 2, x: 12000, y: 4000 }
-            ]
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+            ])), stateful, {
           nowMs: 1600,
           controlMode: 'profit-live',
           coinMaxDistance: 500,
@@ -15634,29 +14112,15 @@ async function runSelfTest() {
           decision.action.coinRoute.legCount >= 3,
           decision.stateful.opportunityChoice.id
         ].join('|');
-      })(),
-      want: 'profit-candidate|held-a|held-a,held-b,held-c|true|held-a'
-    },
-    {
-      name: 'browserless profit live blocks field migration behind nearer safe coin',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: [
+      }, 'profit-candidate|held-a|held-a,held-b,held-c|true|held-a'),
+    checkCase('browserless profit live blocks field migration behind nearer safe coin',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(60, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100, [
               { drop_id: 'near-safe', amount: 1, x: 5000, y: 0 },
               { drop_id: 'field-a', amount: 5, x: 25000, y: 0 },
               { drop_id: 'field-b', amount: 5, x: 26000, y: 1000 },
               { drop_id: 'field-c', amount: 5, x: 27000, y: -1000 }
-            ]
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ])), {}, {
           nowMs: 1600,
           controlMode: 'profit-live',
           coinMaxDistance: 500,
@@ -15674,22 +14138,12 @@ async function runSelfTest() {
           decision.action.target.fieldMembers === null,
           decision.profit.candidates.some(item => item.coin?.fieldMembers >= 3)
         ].join('|');
-      })(),
-      want: 'profit-candidate|visible-coin|near-safe|true|false'
-    },
-    {
-      name: 'browserless field migration charges the planned collection route',
-      got: (() => {
+      }, 'profit-candidate|visible-coin|near-safe|true|false'),
+    checkCase('browserless field migration charges the planned collection route',
+      () => {
         const decision = buildBrowserlessDecision({
           userId: 7,
-          realtime: {
-            tick: 61,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: []
-          },
+          realtime: testRealtime(61, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100),
           fallback: {
             tick: 61,
             frameAgeMs: 100,
@@ -15725,22 +14179,12 @@ async function runSelfTest() {
           decision.action.staminaCost > decision.action.target.distance,
           decision.profit.best.score < 160000
         ].join('|');
-      })(),
-      want: 'migrate-to-known-field|field-a|6|6|true|true'
-    },
-    {
-      name: 'browserless snapshot fallback near coin blocks distant field migration without weaker route marker',
-      got: (() => {
+      }, 'migrate-to-known-field|field-a|6|6|true|true'),
+    checkCase('browserless snapshot fallback near coin blocks distant field migration without weaker route marker',
+      () => {
         const decision = buildBrowserlessDecision({
           userId: 7,
-          realtime: {
-            tick: 62,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: []
-          },
+          realtime: testRealtime(62, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100),
           fallback: {
             tick: 62,
             frameAgeMs: 100,
@@ -15778,12 +14222,9 @@ async function runSelfTest() {
           decision.action.target.distance < 5000,
           decision.profit.candidates.some(item => item.reason === 'migrate-to-known-field')
         ].join('|');
-      })(),
-      want: 'snapshot-fallback|best-opportunity-coin-route|near-a|true|true|false'
-    },
-    {
-      name: 'browserless single coin bait holds a lone selected one coin within ten meters',
-      got: (() => {
+      }, 'snapshot-fallback|best-opportunity-coin-route|near-a|true|true|false'),
+    checkCase('browserless single coin bait holds a lone selected one coin within ten meters',
+      () => {
         const makeState = (coinDrops, snapshotCoinDrops = []) => {
           const self = {
             entity_id: 1,
@@ -15881,18 +14322,16 @@ async function runSelfTest() {
           thresholdAdapter.getState().singleCoinBait === null,
           clearedAfterDisable.input.nearby.c.find(item => item[0] === 'clear-on-inactive')?.[6] || 0
         ].join('|');
-      })(),
-      want: 'wait|profit|single-coin-bait-hold|bait|hold|1|foot-coin-priority|foot-coin-priority|foot-coin-priority|single-coin-bait-hold|snapshot|1|foot-coin-priority|native-two|realtime|foot-coin-priority|feature-disabled|true|foot-coin-priority|insufficient-burn-window|true|single-coin-bait-hold|reset-reserve-window|true|foot-coin-priority|true|0'
-    },
-    {
-      name: 'browserless single coin bait ignores threshold-ineligible display-only route legs',
-      got: (() => {
+      },
+      'wait|profit|single-coin-bait-hold|bait|hold|1|foot-coin-priority|foot-coin-priority|foot-coin-priority|single-coin-bait-hold|snapshot|1|foot-coin-priority|native-two|realtime|foot-coin-priority|feature-disabled|true|foot-coin-priority|insufficient-burn-window|true|single-coin-bait-hold|reset-reserve-window|true|foot-coin-priority|true|0'),
+    checkCase('browserless single coin bait ignores threshold-ineligible display-only route legs',
+      () => {
         const nowMs = Date.parse('2026-07-12T00:00:00.000Z');
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 56,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
+          entities: [nativeSelfFixture(0, 0)],
           bullets: [],
           coin_drops: []
         }, { receivedAtMs: nowMs });
@@ -15936,12 +14375,9 @@ async function runSelfTest() {
           decision.profit.threshold.filteredCount,
           decision.input.profitCoinSource
         ].join('|');
-      })(),
-      want: 'single-coin-bait-hold|bait|hold|best-opportunity-coin|1|false|false|1|2|snapshot-fallback'
-    },
-    {
-      name: 'browserless single coin bait evaluates the aggregate route from the bait coordinate',
-      got: (() => {
+      }, 'single-coin-bait-hold|bait|hold|best-opportunity-coin|1|false|false|1|2|snapshot-fallback'),
+    checkCase('browserless single coin bait evaluates the aggregate route from the bait coordinate',
+      () => {
         const nowMs = Date.parse('2026-07-12T00:00:00.000Z');
         const stateFor = (coinDrops, selfPosition = { x: -2431, y: 54988 }) => ({
           userId: 7,
@@ -16043,12 +14479,10 @@ async function runSelfTest() {
           displacedEvaluation?.staminaCost,
           displacedEvaluation?.profitThresholdEligible
         ].join('|');
-      })(),
-      want: 'foot-coin-priority|3326||3|20554|3299|1|10323|3326|true|eligible-aggregate-route-from-bait|foot-coin-priority|bait|true|next|9000|true|eligible-aggregate-route-from-bait|single-coin-bait-hold|anchored-bait|hold|anchored-bait|10400|10400|false|visible-coin|temporary-profit|return|displaced-bait|10400|false'
-    },
-    {
-      name: 'browserless single coin bait sequence waits, picks bait, then follows the aggregate route',
-      got: (() => {
+      },
+      'foot-coin-priority|3326||3|20554|3299|1|10323|3326|true|eligible-aggregate-route-from-bait|foot-coin-priority|bait|true|next|9000|true|eligible-aggregate-route-from-bait|single-coin-bait-hold|anchored-bait|hold|anchored-bait|10400|10400|false|visible-coin|temporary-profit|return|displaced-bait|10400|false'),
+    checkCase('browserless single coin bait sequence waits, picks bait, then follows the aggregate route',
+      () => {
         const options = {
           userId: 7,
           nowMs: Date.parse('2026-07-12T00:00:00.000Z'),
@@ -16123,12 +14557,10 @@ async function runSelfTest() {
           afterPickup.action.target.id,
           afterPickup.action.coinRoute?.ids?.join(',')
         ].join('|');
-      })(),
-      want: 'single-coin-bait-hold|wait|bait|hold|single-coin-bait-hold|bait|false|false|false|single-coin-bait-hold|wait|single-coin-bait-release|coin|bait|release|best-opportunity-coin-route|profit-candidate|route-a|route-a,route-b,route-c'
-    },
-    {
-      name: 'browserless active bait preserves an independently profitable alternate coin route',
-      got: (() => {
+      },
+      'single-coin-bait-hold|wait|bait|hold|single-coin-bait-hold|bait|false|false|false|single-coin-bait-hold|wait|single-coin-bait-release|coin|bait|release|best-opportunity-coin-route|profit-candidate|route-a|route-a,route-b,route-c'),
+    checkCase('browserless active bait preserves an independently profitable alternate coin route',
+      () => {
         const options = {
           userId: 7,
           controlMode: 'profit-live',
@@ -16158,14 +14590,7 @@ async function runSelfTest() {
         ];
         const stateFor = (tick, drops, self = baseSelf) => ({
           userId: 7,
-          realtime: {
-            tick,
-            frameAgeMs: 0,
-            self,
-            entities: [self],
-            bullets: [],
-            coinDrops: []
-          },
+          realtime: testRealtime(tick, self, [self]),
           fallback: { tick, frameAgeMs: 100, entities: [self], coinDrops: drops }
         });
         const adapter = createBrowserlessDecisionAdapter(options);
@@ -16209,12 +14634,10 @@ async function runSelfTest() {
           afterPickup.action.profitThresholdEligible,
           adapter.getState().singleCoinBait === null
         ].join('|');
-      })(),
-      want: 'single-coin-bait-hold|bait|snapshot-fallback|isolated|false|single-coin-bait-release|bait|snapshot-fallback|release|bait|6|5|1|isolated,cluster-a,cluster-b,cluster-c,cluster-d|5|33726|true|bait|33566|true|best-opportunity-coin-route|isolated|snapshot-fallback|isolated,cluster-a,cluster-b,cluster-c,cluster-d|5|true|true'
-    },
-    {
-      name: 'browserless bait follow-up uses the same ordinary coin threat source',
-      got: (() => {
+      },
+      'single-coin-bait-hold|bait|snapshot-fallback|isolated|false|single-coin-bait-release|bait|snapshot-fallback|release|bait|6|5|1|isolated,cluster-a,cluster-b,cluster-c,cluster-d|5|33726|true|bait|33566|true|best-opportunity-coin-route|isolated|snapshot-fallback|isolated,cluster-a,cluster-b,cluster-c,cluster-d|5|true|true'),
+    checkCase('browserless bait follow-up uses the same ordinary coin threat source',
+      () => {
         const options = {
           userId: 7,
           nowMs: 1200,
@@ -16290,12 +14713,9 @@ async function runSelfTest() {
           followUp?.pathClear,
           followUp?.profitThresholdEligible
         ].join('|');
-      })(),
-      want: '1|0|best-opportunity-coin-route|bait|bait,next|single-coin-bait-release|bait|bait|next|true|true'
-    },
-    {
-      name: 'browserless single coin bait releases itself before newly visible ordinary profit',
-      got: (() => {
+      }, '1|0|best-opportunity-coin-route|bait|bait,next|single-coin-bait-release|bait|bait|next|true|true'),
+    checkCase('browserless single coin bait releases itself before newly visible ordinary profit',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({
           userId: 7,
           controlMode: 'profit-live',
@@ -16338,12 +14758,9 @@ async function runSelfTest() {
           third.action.target.id,
           adapter.getState().singleCoinBait === null
         ].join('|');
-      })(),
-      want: 'single-coin-bait-hold|hold|coin|single-coin-bait-release|bait|release|next|next|true'
-    },
-    {
-      name: 'browserless single coin bait anchors eligible remote player navigation',
-      got: (() => {
+      }, 'single-coin-bait-hold|hold|coin|single-coin-bait-release|bait|release|next|next|true'),
+    checkCase('browserless single coin bait anchors eligible remote player navigation',
+      () => {
         const evaluation = singleCoinBaitAnchoredOpportunity(
           {
             self: {
@@ -16380,12 +14797,9 @@ async function runSelfTest() {
           evaluation?.profitThresholdEligible,
           evaluation?.baitAnchorEvaluation?.id
         ].join('|');
-      })(),
-      want: 'remote-player-navigation|remote-player-navigation|true|true|true|remote-player'
-    },
-    {
-      name: 'browserless single coin bait collects bait before an independently eligible distant candidate',
-      got: (() => {
+      }, 'remote-player-navigation|remote-player-navigation|true|true|true|remote-player'),
+    checkCase('browserless single coin bait collects bait before an independently eligible distant candidate',
+      () => {
         const options = {
           userId: 7,
           controlMode: 'profit-live',
@@ -16458,12 +14872,9 @@ async function runSelfTest() {
           mismatch.profit.singleCoinBait?.evaluationOrigin?.id,
           mismatch.profit.singleCoinBaitContinuation?.evaluationOrigin?.id || ''
         ].join('|');
-      })(),
-      want: 'false|bait-3613|true||bait-3613|10|true|coin-4245|false|bait-4230|'
-    },
-    {
-      name: 'single coin bait combination plans obey the global threshold floor',
-      got: (() => {
+      }, 'false|bait-3613|true||bait-3613|10|true|coin-4245|false|bait-4230|'),
+    checkCase('single coin bait combination plans obey the global threshold floor',
+      () => {
         const threshold = {
           active: true,
           threshold: { rewardCoins: 1, staminaMilli: 10000 }
@@ -16609,12 +15020,9 @@ async function runSelfTest() {
           productionReplay[4].allowed ? 10 : 0,
           JSON.stringify(productionReplayAgain) === JSON.stringify(productionReplay)
         ].join('|');
-      })(),
-      want: 'true|true|0.0001|0.0001|true|true||true|true|true||true|true||true|true|false|10,10,10,10|true|10|true'
-    },
-    {
-      name: 'browserless low ROI bait plan loses commitment outside the close radius',
-      got: (() => {
+      }, 'true|true|0.0001|0.0001|true|true||true|true|true||true|true||true|true|false|10,10,10,10|true|10|true'),
+    checkCase('browserless low ROI bait plan loses commitment outside the close radius',
+      () => {
         const options = {
           userId: 7,
           controlMode: 'profit-live',
@@ -16673,12 +15081,9 @@ async function runSelfTest() {
           near.action.finalCandidate?.commitmentRank || 0,
           near.profit.singleCoinBait?.closeCommitmentRadiusCm
         ].join('|');
-      })(),
-      want: 'single-coin-bait-release|10|true|true||bait|10|1200'
-    },
-    {
-      name: 'browserless snapshot fallback bait survives a higher ROI AFK arrival until committed release',
-      got: (() => {
+      }, 'single-coin-bait-release|10|true|true||bait|10|1200'),
+    checkCase('browserless snapshot fallback bait survives a higher ROI AFK arrival until committed release',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({
           userId: 7,
           controlMode: 'profit-live',
@@ -16747,12 +15152,9 @@ async function runSelfTest() {
           adapter.getState().singleCoinBait === null,
           staleAdapter.getState().singleCoinBait === null
         ].join('|');
-      })(),
-      want: 'single-coin-bait-hold|snapshot|single-coin-bait-release|snapshot-bait|release|8|10|8|1|8|true|true'
-    },
-    {
-      name: 'browserless stale coin rejection clears bait state and panel marker immediately',
-      got: (() => {
+      }, 'single-coin-bait-hold|snapshot|single-coin-bait-release|snapshot-bait|release|8|10|8|1|8|true|true'),
+    checkCase('browserless stale coin rejection clears bait state and panel marker immediately',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({
           userId: 7,
           controlMode: 'profit-live',
@@ -16793,12 +15195,9 @@ async function runSelfTest() {
           ignored.action.singleCoinBait === undefined,
           baitRow?.[6] || 0
         ].join('|');
-      })(),
-      want: 'single-coin-bait-release|ignore-near-stale-coin|id:stale-bait|true|true|true|0'
-    },
-    {
-      name: 'browserless single coin bait preserves current active-player combat rules',
-      got: (() => {
+      }, 'single-coin-bait-release|ignore-near-stale-coin|id:stale-bait|true|true|true|0'),
+    checkCase('browserless single coin bait preserves current active-player combat rules',
+      () => {
         const options = {
           userId: 7,
           controlMode: 'profit-live',
@@ -16809,17 +15208,10 @@ async function runSelfTest() {
         };
         const makeState = (tick, extraEntities = []) => ({
           userId: 7,
-          realtime: {
-            tick,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_1d_remaining_milli: 20000000 },
-            entities: [
+          realtime: testRealtime(tick, { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_1d_remaining_milli: 20000000 }, [
               { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_1d_remaining_milli: 20000000 },
               ...extraEntities
-            ],
-            bullets: [],
-            coinDrops: [{ drop_id: 'bait', amount: 1, x: 900, y: 0 }]
-          },
+            ], 100, [{ drop_id: 'bait', amount: 1, x: 900, y: 0 }]),
           fallback: { frameAgeMs: 100, coinDrops: [] }
         });
         const attackerAdapter = createBrowserlessDecisionAdapter(options);
@@ -16851,25 +15243,11 @@ async function runSelfTest() {
           highValue.action.target.userId,
           highValueAdapter.getState().singleCoinBait.phase
         ].join('|');
-      })(),
-      want: 'combat-live|combat|9|hold|wait|single-coin-bait-hold|bait|true|hold|coin||release'
-    },
-    {
-      name: 'browserless final arbitration holds previous profit action',
-      got: (() => {
+      }, 'combat-live|combat|9|hold|wait|single-coin-bait-hold|bait|true|hold|coin||release'),
+    checkCase('browserless final arbitration holds previous profit action',
+      () => {
         const stateful = {};
-        const baseState = coin => ({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: [coin]
-          },
-          fallback: { coinDrops: [] }
-        });
+        const baseState = coin => (testPlayerState(testRealtime(60, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100, [coin])));
         buildBrowserlessDecision(baseState({ drop_id: 'coin-a', amount: 1, x: 10000, y: 0 }), stateful, {
           nowMs: 1000,
           controlMode: 'profit-live',
@@ -16893,12 +15271,9 @@ async function runSelfTest() {
           stateful.finalActionArbitration.history.length,
           stateful.finalActionArbitration.lastFocus.key
         ].join('|');
-      })(),
-      want: 'profit-candidate|coin-b|switched-for-roi|0|coin:coin-b'
-    },
-    {
-      name: 'browserless final arbitration confirms a valid profit dropout before stopping',
-      got: (() => {
+      }, 'profit-candidate|coin-b|switched-for-roi|0|coin:coin-b'),
+    checkCase('browserless final arbitration confirms a valid profit dropout before stopping',
+      () => {
         const options = {
           userId: 7,
           controlMode: 'profit-live',
@@ -16921,14 +15296,7 @@ async function runSelfTest() {
           };
           return {
             userId: 7,
-            realtime: {
-              tick,
-              frameAgeMs: 100,
-              self,
-              entities: [self],
-              bullets: [],
-              coinDrops: []
-            },
+            realtime: testRealtime(tick, self, [self], 100),
             fallback: { tick, frameAgeMs: 100, coinDrops }
           };
         };
@@ -17003,12 +15371,10 @@ async function runSelfTest() {
           JSON.stringify(actionSequence([first, shortDropout, repeatedDropout, boundaryDropout, committedDropout]))
             === JSON.stringify(actionSequence(deterministicReplay))
         ].join('|');
-      })(),
-      want: 'valid-profit|true||false|true||true||||profit-mission-lock-hold|false|||||false|||true|profit-mission-lock-hold||false|true'
-    },
-    {
-      name: 'browserless final arbitration releases a cached profit target on current threshold rejection',
-      got: (() => {
+      },
+      'valid-profit|true||false|true||true||||profit-mission-lock-hold|false|||||false|||true|profit-mission-lock-hold||false|true'),
+    checkCase('browserless final arbitration releases a cached profit target on current threshold rejection',
+      () => {
         const nowMs = Date.parse('2026-07-12T00:00:00.000Z');
         const stateful = {};
         const makeState = coin => {
@@ -17024,14 +15390,7 @@ async function runSelfTest() {
           };
           return {
             userId: 7,
-            realtime: {
-              tick: 60,
-              frameAgeMs: 100,
-              self,
-              entities: [self],
-              bullets: [],
-              coinDrops: [coin]
-            },
+            realtime: testRealtime(60, self, [self], 100, [coin]),
             fallback: { frameAgeMs: 100, coinDrops: [] }
           };
         };
@@ -17111,12 +15470,10 @@ async function runSelfTest() {
           unknown === null,
           nullAnnotation === null
         ].join('|');
-      })(),
-      want: 'threshold-refresh|true|profit-mission-lock-hold|threshold-refresh|false||true|true|threshold-refresh|3000|50|3000|true|coin:353|false|enemy:353|false|true|true|true'
-    },
-    {
-      name: 'browserless realtime final action preemption generation resets dropout once',
-      got: (() => {
+      },
+      'threshold-refresh|true|profit-mission-lock-hold|threshold-refresh|false||true|true|threshold-refresh|3000|50|3000|true|coin:353|false|enemy:353|false|true|true|true'),
+    checkCase('browserless realtime final action preemption generation resets dropout once',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({
           finalActionArbitration: {
             lastAction: { kind: 'coin', band: 'profit', target: { id: 'coin-a' } },
@@ -17186,12 +15543,9 @@ async function runSelfTest() {
           persistence.finalActionPreemption.generation,
           persistence.finalActionPreemption.reason
         ].join('|');
-      })(),
-      want: 'true|1|500|waiting|true|0|profit-dropout-confirmation|1400|1|2|combat-live-realtime'
-    },
-    {
-      name: 'browserless rejects an in-flight planner response after newer realtime preemption',
-      got: [
+      }, 'true|1|500|waiting|true|0|profit-dropout-confirmation|1400|1|2|combat-live-realtime'),
+    checkCase('browserless rejects an in-flight planner response after newer realtime preemption',
+      () => [
         plannerResponseHasNewerPreemption(
           { finalActionPreemption: { generation: 1 } },
           { finalActionPreemption: { generation: 2 } }
@@ -17203,12 +15557,9 @@ async function runSelfTest() {
         plannerResponseHasNewerPreemption(null, {
           finalActionPreemption: { generation: 1 }
         })
-      ].join('|'),
-      want: 'true|false|true'
-    },
-    {
-      name: 'browserless realtime worker cannot overwrite the planner-owned persistence ledger',
-      got: (() => {
+      ].join('|'), 'true|false|true'),
+    checkCase('browserless realtime worker cannot overwrite the planner-owned persistence ledger',
+      () => {
         const workerState = {
           combatTarget: { id: 7 },
           persistentCoinObservations: {
@@ -17229,26 +15580,12 @@ async function runSelfTest() {
           overlaid === workerState,
           overlayPersistentCoinPersistenceState(null, {})
         ].join('|');
-      })(),
-      want: '2|1600|7|false|'
-    },
-    {
-      name: 'browserless final arbitration does not hold over safety action',
-      got: (() => {
+      }, '2|1600|7|false|'),
+    checkCase('browserless final arbitration does not hold over safety action',
+      () => {
         const stateful = {};
-        const self = { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 };
-        buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self,
-            entities: [self],
-            bullets: [],
-            coinDrops: [{ drop_id: 'coin-a', amount: 1, x: 10000, y: 0 }]
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+        const self = nativeSelfFixture(0, 0);
+        buildBrowserlessDecision(testPlayerState(testRealtime(60, self, [self], 100, [{ drop_id: 'coin-a', amount: 1, x: 10000, y: 0 }])), stateful, {
           nowMs: 1000,
           controlMode: 'profit-live',
           coinMaxDistance: 500,
@@ -17256,9 +15593,7 @@ async function runSelfTest() {
           opportunitySwitchHoldMs: 0,
           finalActionArbitrationHoldMs: 480
         });
-        const safety = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+        const safety = buildBrowserlessDecision(testPlayerState({
             tick: 61,
             frameAgeMs: 100,
             self,
@@ -17268,9 +15603,7 @@ async function runSelfTest() {
             ],
             bullets: [],
             coinDrops: [{ drop_id: 'coin-b', amount: 10, x: 10000, y: 0 }]
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+          }), stateful, {
           nowMs: 1200,
           controlMode: 'profit-live',
           coinMaxDistance: 500,
@@ -17285,25 +15618,11 @@ async function runSelfTest() {
           safety.action.finalActionArbitration === undefined,
           stateful.finalActionArbitration.history.length
         ].join('|');
-      })(),
-      want: 'seek-coin|profit|high-value-visible-coin-priority|true|0'
-    },
-    {
-      name: 'browserless target switch diagnostics stay bounded',
-      got: (() => {
+      }, 'seek-coin|profit|high-value-visible-coin-priority|true|0'),
+    checkCase('browserless target switch diagnostics stay bounded',
+      () => {
         const stateful = {};
-        const makeState = (id, x) => ({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: [{ drop_id: id, amount: 1, x, y: 0 }]
-          },
-          fallback: { coinDrops: [] }
-        });
+        const makeState = (id, x) => (testPlayerState(testRealtime(60, nativeSelfFixture(0, 0), [nativeSelfFixture(0, 0)], 100, [{ drop_id: id, amount: 1, x, y: 0 }])));
         ['a', 'b', 'c', 'd', 'e', 'f'].forEach((id, index) => {
           buildBrowserlessDecision(makeState(`coin-${id}`, 10000 + index * 1000), stateful, {
             nowMs: 1000 + index * 1000,
@@ -17325,12 +15644,9 @@ async function runSelfTest() {
           summary.targetSwitchDiagnostics.recent.length,
           Boolean(stateful.lastDecisionAction.targetSwitch)
         ].join('|');
-      })(),
-      want: '4|coin:coin-c|coin:coin-f|4|2|true'
-    },
-    {
-      name: 'browserless post-attack wait runs before stamina budget leave',
-      got: (() => {
+      }, '4|coin:coin-c|coin:coin-f|4|2|true'),
+    checkCase('browserless post-attack wait runs before stamina budget leave',
+      () => {
         const stateful = {
           attackHistory: [{
             id: 8,
@@ -17343,12 +15659,7 @@ async function runSelfTest() {
             afk: true
           }]
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 60,
-            frameAgeMs: 100,
-            self: {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(60, {
               entity_id: 1,
               user_id: 7,
               name: 'self',
@@ -17359,13 +15670,7 @@ async function runSelfTest() {
               stamina_5s_remaining_milli: 10000,
               stamina_1h_remaining_milli: 3000,
               stamina_1d_remaining_milli: 100000
-            },
-            entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 }],
-            bullets: [],
-            coinDrops: [{ drop_id: 'budget-coin', amount: 5, x: 20000, y: 0 }]
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+            }, [nativeSelfFixture(0, 0)], 100, [{ drop_id: 'budget-coin', amount: 5, x: 20000, y: 0 }])), stateful, {
           nowMs: 1600,
           controlMode: 'profit-live',
           postAttackDropWaitMs: 1000,
@@ -17381,17 +15686,11 @@ async function runSelfTest() {
           decision.action.target?.postAttackTarget?.drop ?? '',
           decision.action.staminaBudgetExit === undefined
         ].join('|');
-      })(),
-      want: 'leave|safety|stamina-budget-coin-leave|||false'
-    },
-    {
-      name: 'browserless profit live leaves when nearest allowed coin exceeds 1h stamina budget',
-      got: (() => {
+      }, 'leave|safety|stamina-budget-coin-leave|||false'),
+    checkCase('browserless profit live leaves when nearest allowed coin exceeds 1h stamina budget',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [{
+        store.ingestFrame(testPos(59, [{
             entity_id: 1,
             user_id: 7,
             name: 'self',
@@ -17402,21 +15701,9 @@ async function runSelfTest() {
             stamina_5s_remaining_milli: 10000,
             stamina_1h_remaining_milli: 3000,
             stamina_1d_remaining_milli: 100000
-          }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'budget-coin', amount: 5, x: 5000, y: 0 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          }]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }], [{ drop_id: 'budget-coin', amount: 5, x: 5000, y: 0 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -17427,27 +15714,13 @@ async function runSelfTest() {
           decision.action.staminaBudgetExit.shortageMs,
           decision.action.reloginDelayMs
         ].join('|');
-      })(),
-      want: 'leave|safety|stamina-budget-coin-leave|leave|true|budget-coin|4500|300000'
-    },
-    {
-      name: 'browserless profit live exits instead of waiting for eligible afk 1h budget recovery',
-      got: (() => {
+      }, 'leave|safety|stamina-budget-coin-leave|leave|true|budget-coin|4500|300000'),
+    checkCase('browserless profit live exits instead of waiting for eligible afk 1h budget recovery',
+      () => {
         const nowMs = Date.parse('2026-07-14T16:51:24.000Z');
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 61315,
-          entities: [
-            {
-              entity_id: 1,
-              user_id: 7,
-              name: 'self',
-              x: 0,
-              y: 0,
-              hp: 100,
-              max_hp: 100
-            },
+        store.ingestFrame(testPos(61315, [
+            nativeSelfFixture(0, 0),
             {
               entity_id: 2,
               user_id: 27165,
@@ -17457,13 +15730,8 @@ async function runSelfTest() {
               hp: 100,
               max_hp: 100
             }
-          ],
-          bullets: []
-        }, { receivedAtMs: nowMs });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 61316,
-          entities: [
+          ]), { receivedAtMs: nowMs });
+        store.ingestFrame(testSnapshot(61316, [
             {
               entity_id: 1,
               user_id: 7,
@@ -17488,11 +15756,7 @@ async function runSelfTest() {
               stamina_5s_remaining_milli: 10000,
               current_join_mode: 'Passive'
             }
-          ],
-          bullets: [],
-          coin_drops: [{ drop_id: 526, amount: 1, x: 12512, y: 0 }],
-          messages: []
-        }, { receivedAtMs: nowMs + 10 });
+          ], [{ drop_id: 526, amount: 1, x: 12512, y: 0 }]), { receivedAtMs: nowMs + 10 });
         const decision = buildBrowserlessDecision(store.getState(nowMs + 20), {}, {
           ...buildBrowserlessRuntimeDefaults({ staminaExhaustedBelowMs: 200 }),
           nowMs: nowMs + 20,
@@ -17515,12 +15779,9 @@ async function runSelfTest() {
           decision.profit.rawBest?.id,
           decision.profit.best === null
         ].join('|');
-      })(),
-      want: 'leave|safety|stamina-budget-coin-leave|true|enemy|27165|iShareOne|12778|42745|29967|300000|526|true'
-    },
-    {
-      name: 'browserless profit live keeps taking realtime foot coin when only 1d budget is low',
-      got: (() => {
+      }, 'leave|safety|stamina-budget-coin-leave|true|enemy|27165|iShareOne|12778|42745|29967|300000|526|true'),
+    checkCase('browserless profit live keeps taking realtime foot coin when only 1d budget is low',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
@@ -17540,10 +15801,7 @@ async function runSelfTest() {
           bullets: [],
           coin_drops: [{ drop_id: 'final-realtime-coin', amount: 5, x: 1000, y: 0 }]
         }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -17553,17 +15811,11 @@ async function runSelfTest() {
           decision.action.staminaCost,
           decision.action.staminaBlocked === undefined
         ].join('|');
-      })(),
-      want: 'coin|profit|foot-coin-priority|final-realtime-coin|realtime|1000|true'
-    },
-    {
-      name: 'browserless profit live leaves when 1d stamina is exhausted',
-      got: (() => {
+      }, 'coin|profit|foot-coin-priority|final-realtime-coin|realtime|1000|true'),
+    checkCase('browserless profit live leaves when 1d stamina is exhausted',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [{
+        store.ingestFrame(testPos(59, [{
             entity_id: 1,
             user_id: 7,
             name: 'self',
@@ -17574,13 +15826,8 @@ async function runSelfTest() {
             stamina_5s_remaining_milli: 10000,
             stamina_1h_remaining_milli: 3000000,
             stamina_1d_remaining_milli: 31
-          }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          }]), { receivedAtMs: 1000 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -17589,19 +15836,13 @@ async function runSelfTest() {
           decision.action.staminaExhausted.remaining1d,
           decision.action.reloginDelayMs > 1000
         ].join('|');
-      })(),
-      want: 'leave|safety|stamina-exhausted-leave|1d|31|true'
-    },
-    {
-      name: 'browserless profit live exempts only 1d exhaustion during the utc8 first hour',
-      got: (() => {
+      }, 'leave|safety|stamina-exhausted-leave|1d|31|true'),
+    checkCase('browserless profit live exempts only 1d exhaustion during the utc8 first hour',
+      () => {
         const nowMs = Date.parse('2026-07-14T16:30:00.000Z');
         const makeDecision = (stamina1h, atMs = nowMs) => {
           const store = createBrowserlessStateStore({ userId: 7 });
-          store.ingestFrame({
-            type: 'pos',
-            tick: 59,
-            entities: [{
+          store.ingestFrame(testPos(59, [{
               entity_id: 1,
               user_id: 7,
               name: 'self',
@@ -17612,9 +15853,7 @@ async function runSelfTest() {
               stamina_5s_remaining_milli: 10000,
               stamina_1h_remaining_milli: stamina1h,
               stamina_1d_remaining_milli: 31
-            }],
-            bullets: []
-          }, { receivedAtMs: atMs });
+            }]), { receivedAtMs: atMs });
           return buildBrowserlessDecision(store.getState(atMs + 200), {}, {
             nowMs: atMs + 200,
             controlMode: 'profit-live'
@@ -17632,17 +15871,11 @@ async function runSelfTest() {
           afterGrace.reason,
           afterGrace.action.staminaExhausted.exhausted.join(',')
         ].join('|');
-      })(),
-      want: 'no-profitable-candidate|true|stamina-exhausted-leave|1h|300000|stamina-exhausted-leave|1d'
-    },
-    {
-      name: 'browserless profit live honors browserless stamina exhausted threshold alias',
-      got: (() => {
+      }, 'no-profitable-candidate|true|stamina-exhausted-leave|1h|300000|stamina-exhausted-leave|1d'),
+    checkCase('browserless profit live honors browserless stamina exhausted threshold alias',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [{
+        store.ingestFrame(testPos(59, [{
             entity_id: 1,
             user_id: 7,
             name: 'self',
@@ -17653,9 +15886,7 @@ async function runSelfTest() {
             stamina_5s_remaining_milli: 10000,
             stamina_1h_remaining_milli: 3000000,
             stamina_1d_remaining_milli: 500
-          }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
+          }]), { receivedAtMs: 1000 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, {
           ...buildBrowserlessRuntimeDefaults({ staminaExhaustedBelowMs: 200 }),
           nowMs: 1200,
@@ -17667,17 +15898,11 @@ async function runSelfTest() {
           decision.reason,
           Boolean(decision.action.staminaExhausted)
         ].join('|');
-      })(),
-      want: 'wait|wait|no-profitable-candidate|false'
-    },
-    {
-      name: 'browserless profit live leaves when 1h stamina is exhausted',
-      got: (() => {
+      }, 'wait|wait|no-profitable-candidate|false'),
+    checkCase('browserless profit live leaves when 1h stamina is exhausted',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [{
+        store.ingestFrame(testPos(59, [{
             entity_id: 1,
             user_id: 7,
             name: 'self',
@@ -17688,13 +15913,8 @@ async function runSelfTest() {
             stamina_5s_remaining_milli: 10000,
             stamina_1h_remaining_milli: 31,
             stamina_1d_remaining_milli: 100000
-          }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          }]), { receivedAtMs: 1000 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -17703,17 +15923,11 @@ async function runSelfTest() {
           decision.action.staminaExhausted.remaining1h,
           decision.action.reloginDelayMs
         ].join('|');
-      })(),
-      want: 'leave|safety|stamina-exhausted-leave|1h|31|300000'
-    },
-    {
-      name: 'browserless profit live keeps acting on guarded snapshot fallback when only 1d budget is low',
-      got: (() => {
+      }, 'leave|safety|stamina-exhausted-leave|1h|31|300000'),
+    checkCase('browserless profit live keeps acting on guarded snapshot fallback when only 1d budget is low',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [{
+        store.ingestFrame(testPos(59, [{
             entity_id: 1,
             user_id: 7,
             name: 'self',
@@ -17724,21 +15938,9 @@ async function runSelfTest() {
             stamina_5s_remaining_milli: 10000,
             stamina_1h_remaining_milli: 100000,
             stamina_1d_remaining_milli: 3000
-          }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'unaffordable-snapshot-coin', amount: 5, x: 1000, y: 0 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          }]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }], [{ drop_id: 'unaffordable-snapshot-coin', amount: 5, x: 1000, y: 0 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -17748,17 +15950,11 @@ async function runSelfTest() {
           decision.action.staminaCost,
           decision.action.staminaBlocked === undefined
         ].join('|');
-      })(),
-      want: 'coin|profit|foot-coin-priority|unaffordable-snapshot-coin|snapshot|1000|true'
-    },
-    {
-      name: 'browserless profit live exits instead of waiting in-game when 1h and 1d budgets are both low',
-      got: (() => {
+      }, 'coin|profit|foot-coin-priority|unaffordable-snapshot-coin|snapshot|1000|true'),
+    checkCase('browserless profit live exits instead of waiting in-game when 1h and 1d budgets are both low',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [{
+        store.ingestFrame(testPos(59, [{
             entity_id: 1,
             user_id: 7,
             name: 'self',
@@ -17769,21 +15965,9 @@ async function runSelfTest() {
             stamina_5s_remaining_milli: 10000,
             stamina_1h_remaining_milli: 3000,
             stamina_1d_remaining_milli: 3000
-          }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'dual-low-budget-coin', amount: 5, x: 1000, y: 0 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          }]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100 }], [{ drop_id: 'dual-low-budget-coin', amount: 5, x: 1000, y: 0 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.band,
@@ -17794,31 +15978,13 @@ async function runSelfTest() {
           decision.action.reloginDelayMs,
           decision.action.staminaBlocked === undefined
         ].join('|');
-      })(),
-      want: 'leave|safety|stamina-budget-coin-leave|true|1h|dual-low-budget-coin|300000|true'
-    },
-    {
-      name: 'browserless profit live admits fresh in-view snapshot coin fallback',
-      got: (() => {
+      }, 'leave|safety|stamina-budget-coin-leave|true|1h|dual-low-budget-coin|300000|true'),
+    checkCase('browserless profit live admits fresh in-view snapshot coin fallback',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, coins: 1000 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'snapshot-coin', amount: 1, x: 120, y: 100 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+        store.ingestFrame(testPos(59, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100 }]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, coins: 1000 }], [{ drop_id: 'snapshot-coin', amount: 1, x: 120, y: 100 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.reason,
@@ -17830,31 +15996,13 @@ async function runSelfTest() {
           decision.action.target.authority,
           decision.action.target.snapshotOnly
         ].join('|');
-      })(),
-      want: 'coin|foot-coin-priority|snapshot-fallback|true||coin|snapshot-coin|snapshot|true'
-    },
-    {
-      name: 'browserless profit live ignores out-of-view snapshot coin fallback',
-      got: (() => {
+      }, 'coin|foot-coin-priority|snapshot-fallback|true||coin|snapshot-coin|snapshot|true'),
+    checkCase('browserless profit live ignores out-of-view snapshot coin fallback',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, coins: 1000 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'far-snapshot-coin', amount: 10, x: 60101, y: 100 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+        store.ingestFrame(testPos(59, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100 }]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, coins: 1000 }], [{ drop_id: 'far-snapshot-coin', amount: 10, x: 60101, y: 100 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.reason,
@@ -17864,38 +16012,19 @@ async function runSelfTest() {
           decision.input.fallback.snapshotFallbackBlockedReasons.join(','),
           decision.profit.best === null
         ].join('|');
-      })(),
-      want: 'wait|no-profitable-candidate|none|false|0|snapshot-coins-out-of-visible-range|true'
-    },
-    {
-      name: 'browserless profit live ignores snapshot Active metadata while using visible fallback coin',
-      got: (() => {
+      }, 'wait|no-profitable-candidate|none|false|0|snapshot-coins-out-of-visible-range|true'),
+    checkCase('browserless profit live ignores snapshot Active metadata while using visible fallback coin',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(59, [
+            nativeSelfFixture(100, 100),
             { entity_id: 2, user_id: 8, name: 'edge-active', x: 49700, y: 100, hp: 100 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [
             { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, coins: 1000 },
             { entity_id: 22, user_id: 8, name: 'edge-active', x: 49700, y: 100, hp: 100, current_join_mode: 'Active', death_reward_preview: 3, death_drop_coins: 3 }
-          ],
-          bullets: [],
-          coin_drops: [{ drop_id: 'near-visible-coin', amount: 1, x: 2700, y: 100 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+          ], [{ drop_id: 'near-visible-coin', amount: 1, x: 2700, y: 100 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.reason,
@@ -17907,27 +16036,12 @@ async function runSelfTest() {
           decision.action.kind,
           decision.action.target.id
         ].join('|');
-      })(),
-      want: 'profit-candidate|best-opportunity-coin|snapshot-fallback|true|0|false|false|coin|near-visible-coin'
-    },
-    {
-      name: 'browserless profit live can explicitly disable snapshot coin fallback',
-      got: (() => {
+      }, 'profit-candidate|best-opportunity-coin|snapshot-fallback|true|0|false|false|coin|near-visible-coin'),
+    checkCase('browserless profit live can explicitly disable snapshot coin fallback',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, coins: 1000 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 'snapshot-coin', amount: 1, x: 120, y: 100 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
+        store.ingestFrame(testPos(59, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100 }]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, coins: 1000 }], [{ drop_id: 'snapshot-coin', amount: 1, x: 120, y: 100 }]), { receivedAtMs: 1100 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, {
           nowMs: 1200,
           controlMode: 'profit-live',
@@ -17941,33 +16055,15 @@ async function runSelfTest() {
           decision.input.fallback.snapshotFallbackBlockedReasons.join(','),
           decision.profit.best === null
         ].join('|');
-      })(),
-      want: 'wait|no-profitable-candidate|none|false|snapshot-fallback-disabled|true'
-    },
-    {
-      name: 'browserless profit live rejects outside-center self-kill drops while retaining kill evidence',
-      got: (() => {
+      }, 'wait|no-profitable-candidate|none|false|snapshot-fallback-disabled|true'),
+    checkCase('browserless profit live rejects outside-center self-kill drops while retaining kill evidence',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 61,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: -6706, y: 109023, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 62,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: -6706, y: 109023, hp: 100, coins: 1000 }],
-          bullets: [],
-          coin_drops: [
+        store.ingestFrame(testPos(61, [{ entity_id: 1, user_id: 7, name: 'self', x: -6706, y: 109023, hp: 100 }]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(62, [{ entity_id: 1, user_id: 7, name: 'self', x: -6706, y: 109023, hp: 100, coins: 1000 }], [
             { drop_id: 'self-kill-drop', source_user_id: 8, system_spawned: false, amount: 6, x: -6622, y: 109549, created_tick: 62 }
-          ],
-          messages: [{ kind: 'kill', user_id: 7, target_user_id: 8, tick: 62, text: 'self killed afk' }]
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          ], [{ kind: 'kill', user_id: 7, target_user_id: 8, tick: 62, text: 'self killed afk' }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.action.kind,
@@ -17984,20 +16080,15 @@ async function runSelfTest() {
           decision.input.dataGaps.includes('self-killed-player-drop-visible'),
           decision.input.dataGaps.includes('center-visible-coin-edge-admitted')
         ].join('|');
-      })(),
-      want: 'wait|wait||||none|0|8|62||||false|false'
-    },
-    {
-      name: 'browserless nearby panel uses all visible players and profit coin route nodes',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+      }, 'wait|wait||||none|0|8|62||||false|false'),
+    checkCase('browserless nearby panel uses all visible players and profit coin route nodes',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 62,
             frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            self: nativeSelfFixture(0, 0),
             entities: [
-              { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+              nativeSelfFixture(0, 0),
               { entity_id: 2, user_id: 8, name: 'active-threat', x: 1000, y: 0, hp: 90, current_join_mode: 'Active', drop: 1 },
               { entity_id: 3, user_id: 9, name: 'drop-afk', x: 3000, y: 0, hp: 100, current_join_mode: 'None', drop: 5, stamina_5s_remaining_milli: 10000, stamina_5s_limit_milli: 10000 },
               { entity_id: 4, user_id: 10, name: 'low-afk', x: 3500, y: 0, hp: 100, current_join_mode: 'None', drop: 1, stamina_5s_remaining_milli: 10000, stamina_5s_limit_milli: 10000 }
@@ -18010,9 +16101,7 @@ async function runSelfTest() {
               { drop_id: 'one-a', amount: 1, x: 1600, y: 0 },
               { drop_id: 'one-b', amount: 1, x: 1700, y: 0 }
             ]
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+          }), {}, {
           nowMs: 1600,
           controlMode: 'profit-live',
           coinMaxDistance: 500,
@@ -18037,12 +16126,10 @@ async function runSelfTest() {
           coinRows.some(row => row[0] === 'route-c' && row[4] === 3),
           playerRows.some(row => row[0] === 'low-afk')
         ].join('|');
-      })(),
-      want: 'one-a|one-a,one-b|one-a:1:1,one-b:0:2,route-a:0:0,route-b:0:0,route-c:0:0|active-threat:0:0:0:0,drop-afk:0:1:1:0,low-afk:0:1:1:1|false|false|true'
-    },
-    {
-      name: 'browserless route selection ignores compact ten-coin display boundary',
-      got: (() => {
+      },
+      'one-a|one-a,one-b|one-a:1:1,one-b:0:2,route-a:0:0,route-b:0:0,route-c:0:0|active-threat:0:0:0:0,drop-afk:0:1:1:0,low-afk:0:1:1:1|false|false|true'),
+    checkCase('browserless route selection ignores compact ten-coin display boundary',
+      () => {
         const earlyLooseCoins = [
           { x: 12000, y: 0 },
           { x: -12000, y: 0 },
@@ -18072,18 +16159,14 @@ async function runSelfTest() {
           stamina_1h_remaining_milli: 100000,
           stamina_1d_remaining_milli: 100000
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 63,
             frameAgeMs: 100,
             self,
             entities: [self],
             bullets: [],
             coinDrops: coins
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+          }), {}, {
           nowMs: Date.UTC(2026, 7, 15, 3, 0),
           controlMode: 'profit-live',
           combatEnabled: false,
@@ -18108,37 +16191,19 @@ async function runSelfTest() {
           decision.profit?.threshold?.active,
           decision.profit?.threshold?.filteredCount >= 10
         ].join('|');
-      })(),
-      want: 'best-opportunity-coin-route|late-a|late-a,late-b,late-c|true|true|true|true|true'
-    },
-    {
-      name: 'browserless profit live enriches realtime AFK reward from fresh snapshot metadata',
-      got: (() => {
+      }, 'best-opportunity-coin-route|late-a|late-a,late-b,late-c|true|true|true|true|true'),
+    checkCase('browserless profit live enriches realtime AFK reward from fresh snapshot metadata',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
+        store.ingestFrame(testPos(59, [
             { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100 },
             { entity_id: 2, user_id: 8, name: 'afk', x: 1000, y: 100, hp: 100, current_join_mode: 'Passive' }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [
             { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, coins: 1000 },
             fullStamina5s({ entity_id: 22, user_id: 8, name: 'afk', x: 1010, y: 100, hp: 100, current_join_mode: 'Passive', death_reward_preview: 8, death_drop_coins: 8 })
-          ],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live'
-        });
+          ]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions());
         return [
           decision.kind,
           decision.action.kind,
@@ -18151,38 +16216,19 @@ async function runSelfTest() {
           decision.input.profitCoinSource,
           decision.input.fallback.snapshotCoinFallbackAllowed
         ].join('|');
-      })(),
-      want: 'profit-candidate|attack|enemy|8|realtime|1000|8|snapshot|none|false'
-    },
-    {
-      name: 'browserless profit live does not turn snapshot Active metadata into an online threat',
-      got: (() => {
+      }, 'profit-candidate|attack|enemy|8|realtime|1000|8|snapshot|none|false'),
+    checkCase('browserless profit live does not turn snapshot Active metadata into an online threat',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(59, [
+            nativeSelfFixture(100, 100),
             { entity_id: 2, user_id: 8, name: 'mode-missing-active', x: 9000, y: 100, hp: 100 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [
             { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, coins: 1000 },
             { entity_id: 22, user_id: 8, name: 'mode-missing-active', x: 9010, y: 100, hp: 100, current_join_mode: 'Active', death_reward_preview: 24, death_drop_coins: 24 }
-          ],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+          ]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -18194,33 +16240,18 @@ async function runSelfTest() {
           decision.input.dataGaps.includes('snapshot-active-threat-visible'),
           decision.input.dataGaps.includes('snapshot-fallback-blocked:active-threat-visible')
         ].join('|');
-      })(),
-      want: 'wait|wait|no-profitable-candidate|false|true||false|false|false'
-    },
-    {
-      name: 'browserless profit live does not use movement or snapshot mode as combat admission',
-      got: (() => {
+      }, 'wait|wait|no-profitable-candidate|false|true||false|false|false'),
+    checkCase('browserless profit live does not use movement or snapshot mode as combat admission',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 59,
-          entities: [
+        store.ingestFrame(testPos(59, [
             { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 8000 },
             { entity_id: 2, user_id: 8, name: 'moving-target', x: 9000, y: 100, hp: 100, vx: 100, vy: 0, drop: 24 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 60,
-          entities: [
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(60, [
             { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 100 },
             { entity_id: 22, user_id: 8, name: 'moving-target', x: 9010, y: 100, hp: 100, current_join_mode: 'Active', death_reward_preview: 24, death_drop_coins: 24 }
-          ],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 1100 });
+          ]), { receivedAtMs: 1100 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, {
           nowMs: 1200,
           controlMode: 'profit-live',
@@ -18237,12 +16268,9 @@ async function runSelfTest() {
           Boolean(decision.action.shouldLeave),
           decision.input.dataGaps.includes('snapshot-active-threat-visible')
         ].join('|');
-      })(),
-      want: 'wait|wait|no-profitable-candidate|||false|false|false'
-    },
-    {
-      name: 'browserless profit live keeps the logged Wbh engagement through a stationary realtime frame',
-      got: (() => {
+      }, 'wait|wait|no-profitable-candidate|||false|false|false'),
+    checkCase('browserless profit live keeps the logged Wbh engagement through a stationary realtime frame',
+      () => {
         const stateful = {
           combatTarget: {
             id: 2889,
@@ -18257,26 +16285,14 @@ async function runSelfTest() {
           }
         };
         const store = createBrowserlessStateStore({ userId: 28886 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 20820,
-          entities: [
+        store.ingestFrame(testPos(20820, [
             { entity_id: 207, user_id: 28886, name: '文月', x: 6495, y: 65644, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 7311 },
             { entity_id: 0, user_id: 2889, name: 'Wbh', x: 18279, y: 57726, hp: 100, vx: 0, vy: 0, drop: 32 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 2000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 20821,
-          entities: [
+          ]), { receivedAtMs: 2000 });
+        store.ingestFrame(testSnapshot(20821, [
             { entity_id: 207, user_id: 28886, name: '文月', x: 6495, y: 65644, hp: 100 },
             { entity_id: 99, user_id: 2889, name: 'Wbh', x: 18279, y: 57726, hp: 100, current_join_mode: 'Active', death_drop_coins: 32 }
-          ],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 2050 });
+          ]), { receivedAtMs: 2050 });
         const decision = buildBrowserlessDecision(store.getState(2100), stateful, {
           nowMs: 2100,
           controlMode: 'profit-live',
@@ -18298,12 +16314,9 @@ async function runSelfTest() {
           decision.combat.shooting.wouldShoot,
           Boolean(decision.action.shouldLeave)
         ].join('|');
-      })(),
-      want: 'combat-live|combat|combat-live-realtime|2889|engaged|false|true|true|false'
-    },
-    {
-      name: 'browserless profit live keeps engaged realtime combat over snapshot-active same target',
-      got: (() => {
+      }, 'combat-live|combat|combat-live-realtime|2889|engaged|false|true|true|false'),
+    checkCase('browserless profit live keeps engaged realtime combat over snapshot-active same target',
+      () => {
         const stateful = {
           combatTarget: {
             id: 8,
@@ -18315,28 +16328,16 @@ async function runSelfTest() {
           }
         };
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 80,
-          entities: [
+        store.ingestFrame(testPos(80, [
             { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 5500 },
             { entity_id: 2, user_id: 8, name: 'engaged-snapshot-active', x: 9000, y: 0, hp: 93, drop: 24 }
-          ],
-          bullets: [
+          ], [
             { bullet_id: 11, owner_user_id: 8, start_x: 9000, start_y: 0, target_x: 0, target_y: 0, created_tick: 79, expire_tick: 109, speed_per_tick: 500 }
-          ]
-        }, { receivedAtMs: 2000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 81,
-          entities: [
+          ]), { receivedAtMs: 2000 });
+        store.ingestFrame(testSnapshot(81, [
             { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, coins: 1000 },
             { entity_id: 22, user_id: 8, name: 'engaged-snapshot-active', x: 9000, y: 0, hp: 93, current_join_mode: 'Active', death_reward_preview: 24, death_drop_coins: 24 }
-          ],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 2050 });
+          ]), { receivedAtMs: 2050 });
         const decision = buildBrowserlessDecision(store.getState(2100), stateful, {
           nowMs: 2100,
           controlMode: 'profit-live',
@@ -18357,35 +16358,16 @@ async function runSelfTest() {
           decision.combat.shooting.wouldShoot,
           decision.input.dataGaps.includes('snapshot-active-threat-visible')
         ].join('|');
-      })(),
-      want: 'combat-live|combat|combat-live-realtime|8|8|engaged|true|true|true|false'
-    },
-    {
-      name: 'browserless profit live enters combat instead of fleeing from an attacking low-drop player',
-      got: (() => {
+      }, 'combat-live|combat|combat-live-realtime|8|8|engaged|true|true|true|false'),
+    checkCase('browserless profit live enters combat instead of fleeing from an attacking low-drop player',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 21108, y: 39065, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(60, [
+            nativeSelfFixture(21108, 39065),
             { entity_id: 2, user_id: 31361, name: 'threat', x: 15429, y: 40744, hp: 100, firing: true, drop: 0 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 61,
-          entities: [],
-          bullets: [],
-          coin_drops: [{ drop_id: 709, amount: 1, x: 20727, y: 38406 }],
-          messages: []
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(61, [], [{ drop_id: 709, amount: 1, x: 20727, y: 38406 }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -18397,28 +16379,16 @@ async function runSelfTest() {
           decision.input.fallback.snapshotFallbackBlockedReasons.includes('snapshot-fallback-disabled'),
           decision.combat.target.userId
         ].join('|');
-      })(),
-      want: 'combat-live|combat|combat-live-realtime|31361|realtime|||false|31361'
-    },
-    {
-      name: 'browserless profit live can fight active players when enabled',
-      got: (() => {
+      }, 'combat-live|combat|combat-live-realtime|31361|realtime|||false|31361'),
+    checkCase('browserless profit live can fight active players when enabled',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(60, [
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'afk', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 }),
             { entity_id: 3, user_id: 9, name: 'active', x: 5000, y: 0, hp: 80, current_join_mode: 'Active', firing: true, drop: 12 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+          ]), { receivedAtMs: 1000 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -18428,23 +16398,15 @@ async function runSelfTest() {
           decision.action.target.authority,
           decision.profit.best === null
         ].join('|');
-      })(),
-      want: 'combat-live|combat|combat-live-realtime|combat-live|9|realtime|false'
-    },
-    {
-      name: 'browserless engaged combat keeps its target when another active attacker enters range',
-      got: (() => {
+      }, 'combat-live|combat|combat-live-realtime|combat-live|9|realtime|false'),
+    checkCase('browserless engaged combat keeps its target when another active attacker enters range',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         const stateful = {};
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(60, [
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, name: 'engaged', x: 5000, y: 0, hp: 90, current_join_mode: 'Active', firing: true, drop: 12 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
+          ]), { receivedAtMs: 1000 });
         const first = buildBrowserlessDecision(store.getState(1200), stateful, {
           nowMs: 1200,
           controlMode: 'profit-live',
@@ -18452,16 +16414,11 @@ async function runSelfTest() {
           targetStickMs: 7000,
           combatEngageStickMs: 7000
         });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 61,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(61, [
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, name: 'engaged', x: 5000, y: 0, hp: 84, current_join_mode: 'Active', firing: true, drop: 12 },
             { entity_id: 3, user_id: 9, name: 'second-attacker', x: 1000, y: 0, hp: 100, current_join_mode: 'Active', firing: true, drop: 50 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 2000 });
+          ]), { receivedAtMs: 2000 });
         const second = buildBrowserlessDecision(store.getState(2200), stateful, {
           nowMs: 2200,
           controlMode: 'profit-live',
@@ -18479,28 +16436,16 @@ async function runSelfTest() {
           second.action.reason,
           second.action.kind === 'flee'
         ].join('|');
-      })(),
-      want: 'combat-live|8|combat-live|combat-live-realtime|8|combat-live|combat-live-realtime|false'
-    },
-    {
-      name: 'browserless profit live keeps AFK profit when active threat is unrelated',
-      got: (() => {
+      }, 'combat-live|8|combat-live|combat-live-realtime|8|combat-live|combat-live-realtime|false'),
+    checkCase('browserless profit live keeps AFK profit when active threat is unrelated',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(60, [
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'safe-afk', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 }),
             { entity_id: 3, user_id: 9, name: 'far-active', x: 60000, y: 0, hp: 80, current_join_mode: 'Active', drop: 12 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+          ]), { receivedAtMs: 1000 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -18510,38 +16455,19 @@ async function runSelfTest() {
           decision.profit.best === null,
           decision.combat.target?.userId || ''
         ].join('|');
-      })(),
-      want: 'profit-candidate|profit|attack|8|enemy|false|'
-    },
-    {
-      name: 'browserless profit live falls back to safe visible coin when player drop is threat-covered',
-      got: (() => {
+      }, 'profit-candidate|profit|attack|8|enemy|false|'),
+    checkCase('browserless profit live falls back to safe visible coin when player drop is threat-covered',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 61,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(61, [
+            nativeSelfFixture(0, 0),
             { entity_id: 3, user_id: 9, name: 'covering-active', x: 20000, y: 0, hp: 80, current_join_mode: 'Active', drop: 0 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 62,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, coins: 1000 }],
-          bullets: [],
-          coin_drops: [
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(62, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, coins: 1000 }], [
             { drop_id: 'safe-visible-coin', amount: 3, x: 1200, y: 0, created_tick: 62 },
             { drop_id: 'covered-player-drop', source_user_id: 8, system_spawned: false, amount: 6, x: 20000, y: 0, created_tick: 62 }
-          ],
-          messages: [{ kind: 'kill', user_id: 7, target_user_id: 8, tick: 62, text: 'self killed afk' }]
-        }, { receivedAtMs: 1100 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+          ], [{ kind: 'kill', user_id: 7, target_user_id: 8, tick: 62, text: 'self killed afk' }]), { receivedAtMs: 1100 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.reason,
@@ -18552,28 +16478,16 @@ async function runSelfTest() {
           decision.profit.best?.coin?.id,
           decision.profit.best === null
         ].join('|');
-      })(),
-      want: 'coin|foot-coin-priority|safe-visible-coin|3|snapshot-player-drop|1|safe-visible-coin|false'
-    },
-    {
-      name: 'browserless profit live ignores passive moving player and keeps AFK profit',
-      got: (() => {
+      }, 'coin|foot-coin-priority|safe-visible-coin|3|snapshot-player-drop|1|safe-visible-coin|false'),
+    checkCase('browserless profit live ignores passive moving player and keeps AFK profit',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(60, [
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, name: 'moving-passive', x: 500, y: 0, vx: 120, vy: 0, hp: 80, current_join_mode: 'Passive', drop: 0 },
             fullStamina5s({ entity_id: 3, user_id: 10, name: 'afk-profit', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+          ]), { receivedAtMs: 1000 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -18584,28 +16498,16 @@ async function runSelfTest() {
           (decision.combat.candidates || []).length,
           decision.combat.actionEligible
         ].join('|');
-      })(),
-      want: 'profit-candidate|profit|best-opportunity|attack|10||0|false'
-    },
-    {
-      name: 'browserless profit live ignores low-drop active moving player without attack evidence',
-      got: (() => {
+      }, 'profit-candidate|profit|best-opportunity|attack|10||0|false'),
+    checkCase('browserless profit live ignores low-drop active moving player without attack evidence',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(60, [
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, name: 'low-drop-active', x: 500, y: 0, vx: 120, vy: 0, hp: 80, current_join_mode: 'Active', drop: 0 },
             fullStamina5s({ entity_id: 3, user_id: 10, name: 'afk-profit', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 })
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+          ]), { receivedAtMs: 1000 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -18615,22 +16517,14 @@ async function runSelfTest() {
           decision.combat.actionEligible,
           decision.action.shouldLeave
         ].join('|');
-      })(),
-      want: 'profit-candidate|profit|best-opportunity|10||false|'
-    },
-    {
-      name: 'browserless profit live waits for active outside danger range',
-      got: (() => {
+      }, 'profit-candidate|profit|best-opportunity|10||false|'),
+    checkCase('browserless profit live waits for active outside danger range',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(60, [
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, name: 'active-outside', x: 16000, y: 0, vx: -50, vy: 0, hp: 80, current_join_mode: 'Active', drop: 0 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
+          ]), { receivedAtMs: 1000 });
         const decision = buildBrowserlessDecision(store.getState(1200), {}, {
           nowMs: 1200,
           controlMode: 'profit-live',
@@ -18644,28 +16538,21 @@ async function runSelfTest() {
           decision.action.shouldLeave,
           decision.combat.target?.userId || ''
         ].join('|');
-      })(),
-      want: 'wait|wait|no-profitable-candidate|wait||'
-    },
-    {
-      name: 'browserless profit live ignores idle passive invulnerable target for decisions but displays it nearby',
-      got: (() => {
+      }, 'wait|wait|no-profitable-candidate|wait||'),
+    checkCase('browserless profit live ignores idle passive invulnerable target for decisions but displays it nearby',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 60,
           entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, name: 'invulnerable-passive', x: 20000, y: 0, hp: 100, current_join_mode: 'Passive', invulnerable_remaining_ms: 5000 }
           ],
           bullets: [],
           coin_drops: []
         }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -18675,28 +16562,21 @@ async function runSelfTest() {
           (decision.input.nearby.p || []).some(row => row[0] === 'invulnerable-passive'),
           decision.combat.target?.userId || ''
         ].join('|');
-      })(),
-      want: 'wait|wait|no-profitable-candidate|wait|0|true|'
-    },
-    {
-      name: 'browserless idle passive invulnerable does not block ordinary coin',
-      got: (() => {
+      }, 'wait|wait|no-profitable-candidate|wait|0|true|'),
+    checkCase('browserless idle passive invulnerable does not block ordinary coin',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 60,
           entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, name: 'invulnerable-passive', x: 20000, y: 0, hp: 100, current_join_mode: 'Passive', invulnerable_remaining_ms: 5000 }
           ],
           bullets: [],
           coin_drops: [{ drop_id: 'ordinary-coin', amount: 1, x: 22000, y: 0 }]
         }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -18705,28 +16585,21 @@ async function runSelfTest() {
           decision.action.highValueCoinPriority?.source || '',
           decision.profit.best?.id || ''
         ].join('|');
-      })(),
-      want: 'profit-candidate|profit|visible-coin|ordinary-coin||ordinary-coin'
-    },
-    {
-      name: 'browserless profit live avoids active invulnerable target and shows it nearby',
-      got: (() => {
+      }, 'profit-candidate|profit|visible-coin|ordinary-coin||ordinary-coin'),
+    checkCase('browserless profit live avoids active invulnerable target and shows it nearby',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 60,
           entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'invulnerable-active', x: 20000, y: 0, hp: 100, current_join_mode: 'Active', invulnerable_remaining_ms: 5000 })
           ],
           bullets: [],
           coin_drops: []
         }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         const row = (decision.input.nearby.p || []).find(item => item[0] === 'invulnerable-active');
         return [
           decision.kind,
@@ -18737,12 +16610,9 @@ async function runSelfTest() {
           row?.[4],
           row?.[6]
         ].join('|');
-      })(),
-      want: 'flee|safety|avoid-invulnerable-target|8|true|2083|1'
-    },
-    {
-      name: 'browserless high hp ignores undamaging active invulnerable player in planner and realtime control',
-      got: (() => {
+      }, 'flee|safety|avoid-invulnerable-target|8|true|2083|1'),
+    checkCase('browserless high hp ignores undamaging active invulnerable player in planner and realtime control',
+      () => {
         const stateAt = ({ hp = 100, tick = 100, targetUserId = 8, coin = true } = {}) => {
           const self = {
             entity_id: 1,
@@ -18831,14 +16701,12 @@ async function runSelfTest() {
           released.action.target?.id,
           Object.keys(memoryState.recentInvulnerableThreats || {}).length
         ].join('|');
-      })(),
-      want: 'profit-candidate|visible-coin|coin|1|true|true|1|avoid-invulnerable-target|avoid-invulnerable-target|avoid-invulnerable-target|avoid-invulnerable-target|avoid-invulnerable-target|avoid-invulnerable-target|1|profit-candidate|coin|0'
-    },
-    {
-      name: 'browserless invulnerable threat memory requires stable clear evidence before releasing safety',
-      got: (() => {
+      },
+      'profit-candidate|visible-coin|coin|1|true|true|1|avoid-invulnerable-target|avoid-invulnerable-target|avoid-invulnerable-target|avoid-invulnerable-target|avoid-invulnerable-target|avoid-invulnerable-target|1|profit-candidate|coin|0'),
+    checkCase('browserless invulnerable threat memory requires stable clear evidence before releasing safety',
+      () => {
         const stateful = createBrowserlessDecisionState();
-        const self = { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 };
+        const self = nativeSelfFixture(0, 0);
         const threat = fullStamina5s({
           entity_id: 2,
           user_id: 8,
@@ -18854,18 +16722,11 @@ async function runSelfTest() {
         const coin = { drop_id: 'one-coin', amount: 1, x: 1000, y: 0 };
         const stateAt = (tick, includeThreat, visibleClear = false) => ({
           userId: 7,
-          realtime: {
-            tick,
-            frameAgeMs: 0,
-            self,
-            entities: [
+          realtime: testRealtime(tick, self, [
               self,
               ...(includeThreat ? [threat] : []),
               ...(visibleClear ? [{ ...threat, current_join_mode: 'Passive', invulnerable_remaining_ms: 0 }] : [])
-            ],
-            bullets: [],
-            coinDrops: [coin]
-          },
+            ], 0, [coin]),
           fallback: { tick, frameAgeMs: 0, entities: [], bullets: [], coinDrops: [], messages: [] }
         });
         const options = { controlMode: 'profit-live', combatEnabled: true, invulnerableThreatMemoryMs: 2500 };
@@ -18908,28 +16769,22 @@ async function runSelfTest() {
           released.action.target?.id,
           Object.keys(clearState.recentInvulnerableThreats).length
         ].join('|');
-      })(),
-      want: 'avoid-invulnerable-target|avoid-invulnerable-target|true|1900|avoid-invulnerable-target|one-coin|0|avoid-invulnerable-target|1|avoid-invulnerable-target|2|50|500|0|0|avoid-invulnerable-target|1|avoid-invulnerable-target|2|one-coin|0'
-    },
-    {
-      name: 'browserless healthy high-value coin remains available near idle passive invulnerable',
-      got: (() => {
+      },
+      'avoid-invulnerable-target|avoid-invulnerable-target|true|1900|avoid-invulnerable-target|one-coin|0|avoid-invulnerable-target|1|avoid-invulnerable-target|2|50|500|0|0|avoid-invulnerable-target|1|avoid-invulnerable-target|2|one-coin|0'),
+    checkCase('browserless healthy high-value coin remains available near idle passive invulnerable',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
         store.ingestFrame({
           type: 'pos',
           tick: 60,
           entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+            nativeSelfFixture(0, 0),
             { entity_id: 2, user_id: 8, name: 'invulnerable-passive', x: 12000, y: 0, hp: 100, current_join_mode: 'Passive', invulnerable_remaining_ms: 5000 }
           ],
           bullets: [],
           coin_drops: [{ drop_id: 'high-value-coin', amount: 30, x: 10000, y: 0 }]
         }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -18939,28 +16794,16 @@ async function runSelfTest() {
           decision.action.highValueCoinPriority?.source || '',
           decision.profit.best?.id || ''
         ].join('|');
-      })(),
-      want: 'profit-candidate|profit|visible-coin|high-value-coin|30||high-value-coin'
-    },
-    {
-      name: 'browserless profit live can fight firing passive players when enabled',
-      got: (() => {
+      }, 'profit-candidate|profit|visible-coin|high-value-coin|30||high-value-coin'),
+    checkCase('browserless profit live can fight firing passive players when enabled',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
-            { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100 },
+        store.ingestFrame(testPos(60, [
+            nativeSelfFixture(0, 0),
             fullStamina5s({ entity_id: 2, user_id: 8, name: 'afk-profit', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 }),
             { entity_id: 3, user_id: 11, name: 'firing-passive', x: 500, y: 0, hp: 80, current_join_mode: 'Passive', firing: true, drop: 0 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        const decision = buildBrowserlessDecision(store.getState(1200), {}, {
-          nowMs: 1200,
-          controlMode: 'profit-live',
-          combatEnabled: true
-        });
+          ]), { receivedAtMs: 1000 });
+        const decision = buildBrowserlessDecision(store.getState(1200), {}, liveDecisionOptions({ combatEnabled: true }));
         return [
           decision.kind,
           decision.band,
@@ -18969,33 +16812,18 @@ async function runSelfTest() {
           decision.action.target.userId,
           decision.combat.actionEligible
         ].join('|');
-      })(),
-      want: 'combat-live|combat|combat-live-realtime|combat-live|11|true'
-    },
-    {
-      name: 'browserless combat dry-run uses realtime target and ignores snapshot target',
-      got: (() => {
+      }, 'combat-live|combat|combat-live-realtime|combat-live|11|true'),
+    checkCase('browserless combat dry-run uses realtime target and ignores snapshot target',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7 });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 60,
-          entities: [
+        store.ingestFrame(testPos(60, [
             { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 100, hp: 90, stamina_5s_remaining_milli: 5000 },
             { entity_id: 2, user_id: 8, name: 'active', x: 1000, y: 100, hp: 80, current_join_mode: 'Active', firing: true, drop: 8 }
-          ],
-          bullets: []
-        }, { receivedAtMs: 1000 });
-        store.ingestFrame({
-          type: 'snapshot',
-          tick: 61,
-          entities: [
+          ]), { receivedAtMs: 1000 });
+        store.ingestFrame(testSnapshot(61, [
             { entity_id: 1, user_id: 7, name: 'self', x: 9999, y: 9999, hp: 90 },
             { entity_id: 3, user_id: 9, name: 'snapshot-active', x: 120, y: 120, hp: 80, current_join_mode: 'Active', firing: true, drop: 100 }
-          ],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        }, { receivedAtMs: 1100 });
+          ]), { receivedAtMs: 1100 });
         const combat = buildBrowserlessCombatDryRun(store.getState(1200), {
           nowMs: 1200,
           selectedProfitCombatTargetId: '8'
@@ -19011,12 +16839,9 @@ async function runSelfTest() {
           combat.shooting.commandSuppressed,
           combat.dataGaps.includes('no-realtime-bullet-evidence')
         ].join('|');
-      })(),
-      want: 'true|realtime|8|realtime|100|exact|true|true|true'
-    },
-    {
-      name: 'browserless combat target selection keeps engaged target sticky',
-      got: (() => {
+      }, 'true|realtime|8|realtime|100|exact|true|true|true'),
+    checkCase('browserless combat target selection keeps engaged target sticky',
+      () => {
         const stateful = {
           combatTarget: { id: 8, at: 1000, firstSeenAt: 1000, lastInRangeAt: 1000, hp: 80, reason: 'combat-live-realtime' }
         };
@@ -19046,12 +16871,9 @@ async function runSelfTest() {
           stateful.combatTarget.id,
           stateful.combatTarget.firstSeenAt
         ].join('|');
-      })(),
-      want: '8|engaged|500|8|1000'
-    },
-    {
-      name: 'browserless combat summary measures displacement from engagement start',
-      got: (() => {
+      }, '8|engaged|500|8|1000'),
+    checkCase('browserless combat summary measures displacement from engagement start',
+      () => {
         const stateful = {};
         const stateAt = (nowMs, selfX, selfY) => ({
           userId: 7,
@@ -19082,12 +16904,9 @@ async function runSelfTest() {
           stateful.combatMetrics.initialSelfY,
           moved.startedAt
         ].join('|');
-      })(),
-      want: '0|500|0|0|1970-01-01T00:00:01.000Z'
-    },
-    {
-      name: 'browserless easy-kill profit engagement survives attack-range overshoot',
-      got: (() => {
+      }, '0|500|0|0|1970-01-01T00:00:01.000Z'),
+    checkCase('browserless easy-kill profit engagement survives attack-range overshoot',
+      () => {
         const stateful = {
           combatTarget: {
             id: 8,
@@ -19144,12 +16963,9 @@ async function runSelfTest() {
           Boolean(combat.target?.combatEngagement?.reengage),
           stateful.combatTarget?.id || ''
         ].join('|');
-      })(),
-      want: '8|reengage|14640|true|8'
-    },
-    {
-      name: 'browserless hp-advantage edge engagement closes back into range without firing',
-      got: (() => {
+      }, '8|reengage|14640|true|8'),
+    checkCase('browserless hp-advantage edge engagement closes back into range without firing',
+      () => {
         const stateful = {
           combatTarget: {
             id: 19677,
@@ -19214,12 +17030,9 @@ async function runSelfTest() {
           combat.shooting.inRange,
           combat.shooting.wouldShoot
         ].join('|');
-      })(),
-      want: '19677|reengage|combat-advantage-reengage|1|0|true|false|false'
-    },
-    {
-      name: 'browserless confirmed retreat escape stops proactive close while preserving in-range fire',
-      got: (() => {
+      }, '19677|reengage|combat-advantage-reengage|1|0|true|false|false'),
+    checkCase('browserless confirmed retreat escape stops proactive close while preserving in-range fire',
+      () => {
         const stateful = {
           combatTarget: {
             id: 19677,
@@ -19295,12 +17108,9 @@ async function runSelfTest() {
           combat.shooting.inRange,
           combat.shooting.wouldShoot
         ].join('|');
-      })(),
-      want: '19677|combat-escape-confirmed-hold|0|0|true|true|true'
-    },
-    {
-      name: 'browserless combat summary exposes stable battle start time',
-      got: (() => {
+      }, '19677|combat-escape-confirmed-hold|0|0|true|true|true'),
+    checkCase('browserless combat summary exposes stable battle start time',
+      () => {
         const stateful = {
           combatTarget: { id: 8, at: 1000, firstSeenAt: 1000, lastInRangeAt: 1000, hp: 80, reason: 'combat-live-realtime' }
         };
@@ -19333,12 +17143,9 @@ async function runSelfTest() {
           combat.metrics.lastTargetHp,
           combat.metrics.targetName
         ].join('|');
-      })(),
-      want: '1970-01-01T00:00:01.000Z|500|100|120|95|95|80|80|enemy'
-    },
-    {
-      name: 'browserless combat metrics retain engagement id and cumulative healing',
-      got: (() => {
+      }, '1970-01-01T00:00:01.000Z|500|100|120|95|95|80|80|enemy'),
+    checkCase('browserless combat metrics retain engagement id and cumulative healing',
+      () => {
         const stateful = {};
         const run = (nowMs, selfHp, targetHp) => buildBrowserlessCombatDryRun({
           userId: 7,
@@ -19370,12 +17177,9 @@ async function runSelfTest() {
           healed.metrics.lastTargetHp,
           healed.metrics.targetHealing
         ].join('|');
-      })(),
-      want: '8:1000|1000|1200|80|85|5|70|75|5'
-    },
-    {
-      name: 'browserless combat learning cache invalidates without rescanning unchanged cells',
-      got: (() => {
+      }, '8:1000|1000|1200|80|85|5|70|75|5'),
+    checkCase('browserless combat learning cache invalidates without rescanning unchanged cells',
+      () => {
         const stateful = {};
         const target = {
           userId: 8,
@@ -19401,12 +17205,9 @@ async function runSelfTest() {
           Number(second.hitRate.toFixed(6)),
           second.hitRate < first.hitRate
         ].join('|');
-      })(),
-      want: '1|1|1|0.2|0.167504|true'
-    },
-    {
-      name: 'browserless combat motion history reuses the bounded same-target buffer',
-      got: (() => {
+      }, '1|1|1|0.2|0.167504|true'),
+    checkCase('browserless combat motion history reuses the bounded same-target buffer',
+      () => {
         const stateful = {};
         const self = { user_id: 7, x: 0, y: 0, vx: 0, vy: 0, hp: 100, max_hp: 100 };
         const target = {
@@ -19443,12 +17244,9 @@ async function runSelfTest() {
           firstBuffer[1]?.tick,
           stateful.combatTarget.x
         ].join('|');
-      })(),
-      want: 'true|2|10|11|1020'
-    },
-    {
-      name: 'browserless combat threat memory keeps off-lane shots observational only',
-      got: (() => {
+      }, 'true|2|10|11|1020'),
+    checkCase('browserless combat threat memory keeps off-lane shots observational only',
+      () => {
         const stateful = {};
         const self = { user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100 };
         const target = {
@@ -19514,12 +17312,9 @@ async function runSelfTest() {
           stateful.combatTarget.lastIncomingBulletAt,
           stateful.combatMetrics.threatBulletCount
         ].join('|');
-      })(),
-      want: 'false|false|1|1|true|0|0|0|true|true|1100|1100|1'
-    },
-    {
-      name: 'browserless target change releases ballistic latch and starts fresh engagement intent and shots',
-      got: (() => {
+      }, 'false|false|1|1|true|0|0|0|true|true|1100|1100|1'),
+    checkCase('browserless target change releases ballistic latch and starts fresh engagement intent and shots',
+      () => {
         const stateful = {};
         const self = { user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100 };
         const targetA = {
@@ -19582,12 +17377,9 @@ async function runSelfTest() {
           stateful.combatMetrics.confirmationSequenceBaseline,
           stateful.combatMetrics.engagementGeneration !== firstGeneration
         ].join('|');
-      })(),
-      want: 'engaged|true|0|20|true'
-    },
-    {
-      name: 'browserless combat hit metrics credit only recorded shots',
-      got: (() => {
+      }, 'engaged|true|0|20|true'),
+    checkCase('browserless combat hit metrics credit only recorded shots',
+      () => {
         const stateful = {};
         const stateAt = hp => ({
           userId: 7,
@@ -19628,12 +17420,9 @@ async function runSelfTest() {
           afterUnattributedDamage.metrics.estimatedHitRate,
           afterUnattributedDamage.metrics.targetDamage
         ].join('|');
-      })(),
-      want: '1|0||9'
-    },
-    {
-      name: 'browserless combat hit learning credits confirmed bullet nearest created-tick arrival',
-      got: (() => {
+      }, '1|0||9'),
+    checkCase('browserless combat hit learning credits confirmed bullet nearest created-tick arrival',
+      () => {
         const stateful = {};
         const confirmed = [];
         const firstShot = {
@@ -19682,12 +17471,9 @@ async function runSelfTest() {
         const after = buildBrowserlessCombatDryRun(stateAt(112, 97, confirmed), { nowMs: 1200, decisionState: stateful, combatEnabled: true });
         const credited = stateful.combatLearning.recentShots.filter(item => item.credited).map(item => item.bulletId).join(',');
         return [credited, after.metrics.acceptedShots, after.metrics.confirmedHits, after.metrics.targetDamage].join('|');
-      })(),
-      want: '102|2|1|3'
-    },
-    {
-      name: 'browserless confirmed route shot records actual direction arrival miss and generic feedback',
-      got: (() => {
+      }, '102|2|1|3'),
+    checkCase('browserless confirmed route shot records actual direction arrival miss and generic feedback',
+      () => {
         const stateful = {};
         const contextKey = 'mode=zigzag-strafe|distance=far|direction=east|dwell=settled|speed=fast|radial=stable|lateral=center';
         const confirmed = [];
@@ -19749,12 +17535,9 @@ async function runSelfTest() {
           Object.keys(stateful.combatLearning.routeTransitions).length > 0,
           Object.keys(stateful.combatLearning.routeTransitions).every(key => !key.includes('route-target') && !key.includes('user:8'))
         ].join('|');
-      })(),
-      want: 'true|north|north|0|0.7|0.42|1|1|true|true'
-    },
-    {
-      name: 'browserless unconfirmed incoming shooter does not override an engaged combat target',
-      got: (() => {
+      }, 'true|north|north|0|0.7|0.42|1|1|true|true'),
+    checkCase('browserless unconfirmed incoming shooter does not override an engaged combat target',
+      () => {
         const stateful = {
           combatTarget: { id: 8, at: 1000, firstSeenAt: 1000, lastInRangeAt: 1000, hp: 80, reason: 'combat-live-realtime' }
         };
@@ -19787,12 +17570,9 @@ async function runSelfTest() {
           stateful.combatTarget.id,
           stateful.combatTarget.seenTargetRealBulletAt
         ].join('|');
-      })(),
-      want: '8|secondary|false|8|0'
-    },
-    {
-      name: 'browserless off-lane enemy bullet does not override engaged combat target',
-      got: (() => {
+      }, '8|secondary|false|8|0'),
+    checkCase('browserless off-lane enemy bullet does not override engaged combat target',
+      () => {
         const stateful = {
           combatTarget: { id: 8, at: 1000, firstSeenAt: 1000, lastInRangeAt: 1000, hp: 80, reason: 'combat-live-realtime' }
         };
@@ -19826,12 +17606,9 @@ async function runSelfTest() {
           Boolean(combat.target.combatEngagement),
           stateful.combatTarget.id
         ].join('|');
-      })(),
-      want: '8|engaged|true|8'
-    },
-    {
-      name: 'browserless low-value active combat requires threat evidence',
-      got: (() => {
+      }, '8|engaged|true|8'),
+    checkCase('browserless low-value active combat requires threat evidence',
+      () => {
         const noThreat = buildBrowserlessCombatDryRun({
           userId: 7,
           realtime: {
@@ -19864,12 +17641,9 @@ async function runSelfTest() {
           withThreat.target?.userId || '',
           withThreat.target?.combatIntent || ''
         ].join('|');
-      })(),
-      want: '|0|8|defensive'
-    },
-    {
-      name: 'browserless engaged combat target expires after out-of-range grace',
-      got: (() => {
+      }, '|0|8|defensive'),
+    checkCase('browserless engaged combat target expires after out-of-range grace',
+      () => {
         const stateful = {
           combatTarget: { id: 8, at: 1000, firstSeenAt: 1000, lastInRangeAt: 1000, hp: 80, reason: 'combat-live-realtime' }
         };
@@ -19899,12 +17673,9 @@ async function runSelfTest() {
           stateful.combatTarget === null,
           combat.dataGaps.includes('missing-self-or-target')
         ].join('|');
-      })(),
-      want: '|true|true'
-    },
-    {
-      name: 'browserless combat movement keeps dodge priority over spacing',
-      got: (() => {
+      }, '|true|true'),
+    checkCase('browserless combat movement keeps dodge priority over spacing',
+      () => {
         const combat = buildBrowserlessCombatDryRun({
           userId: 7,
           realtime: {
@@ -19928,12 +17699,9 @@ async function runSelfTest() {
             && combat.movement.dy === combat.movement.dodge?.dy,
           combat.shooting.reason
         ].join('|');
-      })(),
-      want: '8|unavoidable-current-shot|true|false|true|target-pressure-fire'
-    },
-    {
-      name: 'browserless combat movement closes passive runner engagement',
-      got: (() => {
+      }, '8|unavoidable-current-shot|true|false|true|target-pressure-fire'),
+    checkCase('browserless combat movement closes passive runner engagement',
+      () => {
         const stateful = {
           combatTarget: { id: 8, at: 1000, firstSeenAt: 1000, lastInRangeAt: 1000, lastDamageAt: 1000, hp: 80, intent: 'profit' }
         };
@@ -19965,12 +17733,9 @@ async function runSelfTest() {
           combat.movement.dy,
           combat.shooting.reason
         ].join('|');
-      })(),
-      want: '8|passive-runner-close|true|1|0|passive-runner'
-    },
-    {
-      name: 'browserless ballistic close shortens fast-transition flight and preserves profit mission resume',
-      got: (() => {
+      }, '8|passive-runner-close|true|1|0|passive-runner'),
+    checkCase('browserless ballistic close shortens fast-transition flight and preserves profit mission resume',
+      () => {
         const self = {
           user_id: 7,
           x: 0,
@@ -20096,12 +17861,10 @@ async function runSelfTest() {
           stable.ballisticClose.active,
           stable.ballisticClose.reason
         ].join('|');
-      })(),
-      want: 'combat-ballistic-flight-close|3000|true|true|false|combat-ballistic-flight-close|true|profit-escort-forward|true|damage-progress-or-insufficient-observation|false|defensive-threat-not-cleared'
-    },
-    {
-      name: 'browserless shooter origin diagnostics exclude prior engagement ACK and samples',
-      got: (() => {
+      },
+      'combat-ballistic-flight-close|3000|true|true|false|combat-ballistic-flight-close|true|profit-escort-forward|true|damage-progress-or-insufficient-observation|false|defensive-threat-not-cleared'),
+    checkCase('browserless shooter origin diagnostics exclude prior engagement ACK and samples',
+      () => {
         const stateful = {
           combatMetrics: {
             targetId: '8',
@@ -20156,12 +17919,9 @@ async function runSelfTest() {
           next.latestConfirmedShot === null,
           next.shooterOriginErrorSummary === null
         ].join('|');
-      })(),
-      want: 'new-1|1|0|true|true'
-    },
-    {
-      name: 'browserless combat ignores trailing trade estimates while static hp rules are safe',
-      got: (() => {
+      }, 'new-1|1|0|true|true'),
+    checkCase('browserless combat ignores trailing trade estimates while static hp rules are safe',
+      () => {
         const stateful = {
           combatTarget: {
             id: 8,
@@ -20196,12 +17956,9 @@ async function runSelfTest() {
           combatAttackRange: 11000
         });
         return [combat.exit === null, combat.self.hp, combat.target.hp, stateful.combatMetrics.selfDamage].join('|');
-      })(),
-      want: 'true|80|90|20'
-    },
-    {
-      name: 'browserless profit stamina cost includes passive movement and active miss risk',
-      got: (() => {
+      }, 'true|80|90|20'),
+    checkCase('browserless profit stamina cost includes passive movement and active miss risk',
+      () => {
         const passive = browserlessOpportunityEnemyStaminaCost({ user_id: 8, hp: 100, distance: 5000, active: false }, {});
         const passiveWithoutMovement = browserlessOpportunityEnemyStaminaCost(
           { user_id: 8, hp: 100, distance: 5000, active: false },
@@ -20209,12 +17966,9 @@ async function runSelfTest() {
         );
         const active = browserlessOpportunityEnemyStaminaCost({ user_id: 8, hp: 100, distance: 5000, active: true }, {});
         return [passive, passiveWithoutMovement, active, active > passive * 2].join('|');
-      })(),
-      want: '36700|22250|73250|false'
-    },
-    {
-      name: 'browserless quadratic combat aim enters motion probe after no target damage',
-      got: (() => {
+      }, '36700|22250|73250|false'),
+    checkCase('browserless quadratic combat aim enters motion probe after no target damage',
+      () => {
         const stateful = {
           combatTarget: {
             id: 8,
@@ -20262,12 +18016,9 @@ async function runSelfTest() {
           combat.aim.confidence < 0.7,
           stateful.combatAim.noDamageWidened
         ].join('|');
-      })(),
-      want: 'quadratic-intercept-motion-probe|true|4|true|true'
-    },
-    {
-      name: 'browserless long no-damage realtime aim reacquires current point without suppressing fire',
-      got: (() => {
+      }, 'quadratic-intercept-motion-probe|true|4|true|true'),
+    checkCase('browserless long no-damage realtime aim reacquires current point without suppressing fire',
+      () => {
         const stateful = {
           combatTarget: {
             id: 8,
@@ -20314,12 +18065,9 @@ async function runSelfTest() {
           combat.shooting.wouldShoot,
           stateful.combatAim.fallbackPrecisionApplied
         ].join('|');
-      })(),
-      want: 'realtime-current-point-fallback|true|8000|0|true|true'
-    },
-    {
-      name: 'browserless script aim ranks reachable routes from movement transition matrix',
-      got: (() => {
+      }, 'realtime-current-point-fallback|true|8000|0|true|true'),
+    checkCase('browserless script aim ranks reachable routes from movement transition matrix',
+      () => {
         const aim = estimateAim(
           { user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
           { user_id: 8, x: 8000, y: 0, vx: 50, vy: 0, hp: 80, active: true },
@@ -20363,12 +18111,9 @@ async function runSelfTest() {
           aim.routeCoverage?.movementTransition?.currentState,
           aim.routeCoverage?.candidates?.find(item => item.hypothesis === 'right-turn')?.directionState
         ].join('|');
-      })(),
-      want: 'script-transition-matrix|right-turn|east|north'
-    },
-    {
-      name: 'browserless first-contact guard starts stationary lateral dodge and holds one direction until rearmed',
-      got: (() => {
+      }, 'script-transition-matrix|right-turn|east|north'),
+    checkCase('browserless first-contact guard starts stationary lateral dodge and holds one direction until rearmed',
+      () => {
         const stateful = {};
         const self = { user_id: 7, entity_id: 1, x: 0, y: 0, vx: 0, vy: 0, hp: 100, stamina_5s_remaining_milli: 10000 };
         const targetAt = (x, extra = {}) => ({
@@ -20407,12 +18152,10 @@ async function runSelfTest() {
           dead.target === null,
           dead.contactEntryGuard.reason
         ].join('|');
-      })(),
-      want: 'true|direct-closing-entry|contact-entry-pre-dodge|-1,1|false|-1,1|true|contact-not-rearmed|true|direct-closing-entry|true|no-contact-entry-target'
-    },
-    {
-      name: 'browserless first-contact guard keeps trusted target passive until realtime firing evidence',
-      got: (() => {
+      },
+      'true|direct-closing-entry|contact-entry-pre-dodge|-1,1|false|-1,1|true|contact-not-rearmed|true|direct-closing-entry|true|no-contact-entry-target'),
+    checkCase('browserless first-contact guard keeps trusted target passive until realtime firing evidence',
+      () => {
         const self = { user_id: 7, entity_id: 1, x: 0, y: 0, vx: 0, vy: 0, hp: 100, stamina_5s_remaining_milli: 10000 };
         const target = {
           user_id: 8,
@@ -20441,12 +18184,9 @@ async function runSelfTest() {
           firing.shooting.wouldShoot,
           firing.contactEntryGuard.movementOnly
         ].join('|');
-      })(),
-      want: 'true|trusted-target-no-fire|true|target-firing|contact-entry-pre-dodge|false|false'
-    },
-    {
-      name: 'browserless first-contact guard uses trusted target real bullet trajectory during recovery without firing',
-      got: (() => {
+      }, 'true|trusted-target-no-fire|true|target-firing|contact-entry-pre-dodge|false|false'),
+    checkCase('browserless first-contact guard uses trusted target real bullet trajectory during recovery without firing',
+      () => {
         const stateful = {};
         const self = {
           user_id: 7,
@@ -20501,12 +18241,9 @@ async function runSelfTest() {
           result.shooting.wouldShoot,
           result.exit === null
         ].join('|');
-      })(),
-      want: 'true|target-real-bullet|true|false|tangent-dodge|tangent-dodge|0,1|false|true'
-    },
-    {
-      name: 'browserless first-contact guard ignores off-lane owner fire and keeps collision-path takeover',
-      got: (() => {
+      }, 'true|target-real-bullet|true|false|tangent-dodge|tangent-dodge|0,1|false|true'),
+    checkCase('browserless first-contact guard ignores off-lane owner fire and keeps collision-path takeover',
+      () => {
         const self = {
           user_id: 7,
           entity_id: 1,
@@ -20576,12 +18313,9 @@ async function runSelfTest() {
           collision.target?.combatIntent,
           collision.movement.dodge?.threatField?.some(item => item.directHits > 0)
         ].join('|');
-      })(),
-      want: 'true|false|target-not-active|true|target-real-bullet|true|defensive|true'
-    },
-    {
-      name: 'browserless movement route model conditions next direction on current action phase',
-      got: (() => {
+      }, 'true|false|target-not-active|true|target-real-bullet|true|defensive|true'),
+    checkCase('browserless movement route model conditions next direction on current action phase',
+      () => {
         const samples = [
           { at: 1000, selfX: 0, selfY: 0, x: 7000, y: 0, vx: 50, vy: 0, distance: 7000 },
           { at: 1200, selfX: 0, selfY: 0, x: 7050, y: 0, vx: 50, vy: 0, distance: 7050 },
@@ -20603,12 +18337,9 @@ async function runSelfTest() {
           model.conditionalNext[0]?.state,
           model.conditionalNext.some(item => item.state === 'north' && item.probability > 0)
         ].join('|');
-      })(),
-      want: 'east|4|new|fast|receding|true|true|3|east|true'
-    },
-    {
-      name: 'browserless combat aim keeps startup delay until shoot ACK timing exists',
-      got: (() => {
+      }, 'east|4|new|fast|receding|true|true|3|east|true'),
+    checkCase('browserless combat aim keeps startup delay until shoot ACK timing exists',
+      () => {
         const aim = estimateAim(
           { user_id: 7, x: 1000, y: 0, vx: 50, vy: 0, hp: 100 },
           { user_id: 8, x: 5000, y: 0, vx: -50, vy: 0, hp: 80, moving: true },
@@ -20633,12 +18364,9 @@ async function runSelfTest() {
           aim.fireReachability.creationDelayWindowTicks.min,
           aim.fireReachability.creationDelayWindowTicks.max
         ].join('|');
-      })(),
-      want: '5|105|startup-default|0|1250|4750|5|5'
-    },
-    {
-      name: 'browserless combat aim uses confirmed ACK creation delay without artificial entropy padding',
-      got: (() => {
+      }, '5|105|startup-default|0|1250|4750|5|5'),
+    checkCase('browserless combat aim uses confirmed ACK creation delay without artificial entropy padding',
+      () => {
         const aim = estimateAim(
           { user_id: 7, x: 1000, y: 0, vx: 50, vy: 0, hp: 100 },
           { user_id: 8, x: 5000, y: 0, vx: -50, vy: 0, hp: 80, moving: true },
@@ -20668,12 +18396,9 @@ async function runSelfTest() {
           aim.fireReachability.creationDelayWindowTicks.min,
           aim.fireReachability.creationDelayWindowTicks.max
         ].join('|');
-      })(),
-      want: '1|101|confirmed-shoot-rolling|64|1050|4950|1|2'
-    },
-    {
-      name: 'browserless combat aim adds bounded arrival occupancy after repeated realtime stop-go evidence',
-      got: (() => {
+      }, '1|101|confirmed-shoot-rolling|64|1050|4950|1|2'),
+    checkCase('browserless combat aim adds bounded arrival occupancy after repeated realtime stop-go evidence',
+      () => {
         const motionSamples = Array.from({ length: 32 }, (_, index) => ({
           at: 1000 + index * 50,
           selfX: 0,
@@ -20709,12 +18434,9 @@ async function runSelfTest() {
           aim.trajectoryAimProof.valid,
           aim.routeCoverage?.arrivalOccupancy?.completedStopRuns
         ].join('|');
-      })(),
-      want: 'true|arrival-occupancy|true|4'
-    },
-    {
-      name: 'browserless combat aim protections preserve confirmed ACK creation delay',
-      got: (() => {
+      }, 'true|arrival-occupancy|true|4'),
+    checkCase('browserless combat aim protections preserve confirmed ACK creation delay',
+      () => {
         const aim = estimateAim(
           { user_id: 7, x: 1000, y: 0, vx: 50, vy: 0, hp: 100 },
           { user_id: 8, x: 5000, y: 0, vx: -50, vy: 0, hp: 10, moving: true },
@@ -20742,12 +18464,9 @@ async function runSelfTest() {
           aim.predictedShooterOrigin.x,
           aim.predictedTargetAtCreation.x
         ].join('|');
-      })(),
-      want: 'true|1|confirmed-shoot-rolling|16|1050|4950'
-    },
-    {
-      name: 'browserless shared route learning selects a bounded conditional route with calibrated hit probability',
-      got: (() => {
+      }, 'true|1|confirmed-shoot-rolling|16|1050|4950'),
+    checkCase('browserless shared route learning selects a bounded conditional route with calibrated hit probability',
+      () => {
         const contextKey = 'mode=zigzag-strafe|distance=far|direction=east|dwell=settled|speed=fast|radial=stable|lateral=center';
         const aim = estimateAim(
           { user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -20813,12 +18532,9 @@ async function runSelfTest() {
           selected?.expectedHitProbability > 0,
           selected?.shotStaminaCost
         ].join('|');
-      })(),
-      want: 'right-turn|4|true|north|20|true|true|500'
-    },
-    {
-      name: 'browserless high-entropy aim uses robust stop with bounded exploration',
-      got: (() => {
+      }, 'right-turn|4|true|north|20|true|true|500'),
+    checkCase('browserless high-entropy aim uses robust stop with bounded exploration',
+      () => {
         const self = { user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 };
         const target = { user_id: 8, x: 8000, y: 0, vx: 50, vy: 0, hp: 80, active: true };
         const combatTargetState = {
@@ -20851,12 +18567,9 @@ async function runSelfTest() {
           exploration.routeCoverage?.selected,
           exploration.routeCoverage?.sequence?.length
         ].join('|');
-      })(),
-      want: 'high-entropy-robust-stop|continue|stop|high-entropy-bounded-exploration|continue|2'
-    },
-    {
-      name: 'browserless trajectory coverage live mode requires qualified aim improvement without changing fire authorization',
-      got: (() => {
+      }, 'high-entropy-robust-stop|continue|stop|high-entropy-bounded-exploration|continue|2'),
+    checkCase('browserless trajectory coverage live mode requires qualified aim improvement without changing fire authorization',
+      () => {
         const shared = {
           mode: 'live-single',
           highEntropy: true,
@@ -20870,12 +18583,9 @@ async function runSelfTest() {
           shouldApplyTrajectoryCoverageCore({ ...shared, improvementQualified: true }),
           shouldApplyTrajectoryCoverageCore({ ...shared, mode: 'shadow', improvementQualified: true })
         ].join('|');
-      })(),
-      want: 'false|true|false'
-    },
-    {
-      name: 'browserless dynamic route selector weights probabilities and limits exploration without fixed rotation',
-      got: (() => {
+      }, 'false|true|false'),
+    checkCase('browserless dynamic route selector weights probabilities and limits exploration without fixed rotation',
+      () => {
         const candidates = [
           {
             hypothesis: 'continue', x: 100, y: 0, probability: 0.72,
@@ -20930,12 +18640,9 @@ async function runSelfTest() {
           selections[32].selectionMode,
           selections[33].selectionMode
         ].join('|');
-      })(),
-      want: 'continue|60|4|true|0,1,2,3|true|weighted-sample|weighted-sample'
-    },
-    {
-      name: 'browserless dynamic zigzag and retreat aim use weighted primary routes with bounded exploration',
-      got: (() => {
+      }, 'continue|60|4|true|0,1,2,3|true|weighted-sample|weighted-sample'),
+    checkCase('browserless dynamic zigzag and retreat aim use weighted primary routes with bounded exploration',
+      () => {
         const self = { user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 };
         const target = { user_id: 8, x: 8000, y: 0, vx: 50, vy: 0, hp: 80, active: true };
         const behavior = mode => ({
@@ -20995,12 +18702,10 @@ async function runSelfTest() {
           unaffordable.routeCoverage === null,
           unaffordable.fireRiskClassification?.affordabilityDegraded === true
         ].join('|');
-      })(),
-      want: 'dynamic-behavior-weighted-zigzag-strafe|true|weighted-sample,weighted-sample,bounded-exploration,weighted-sample|0|true|true|dynamic-behavior-weighted-retreat-kite|true|weighted-sample,weighted-sample,bounded-exploration,weighted-sample|true|false|false|false|false'
-    },
-    {
-      name: 'browserless trajectory coverage stays shadow and rejects unqualified live aim without changing fire',
-      got: (() => {
+      },
+      'dynamic-behavior-weighted-zigzag-strafe|true|weighted-sample,weighted-sample,bounded-exploration,weighted-sample|0|true|true|dynamic-behavior-weighted-retreat-kite|true|weighted-sample,weighted-sample,bounded-exploration,weighted-sample|true|false|false|false|false'),
+    checkCase('browserless trajectory coverage stays shadow and rejects unqualified live aim without changing fire',
+      () => {
         const run = (mode, highEntropy = true) => {
           const nowMs = 20000;
           const targetId = 8;
@@ -21131,12 +18836,10 @@ async function runSelfTest() {
           shadow.shooting.wouldShoot === live.shooting.wouldShoot,
           shadow.shooting.reserve === live.shooting.reserve
         ].join('|');
-      })(),
-      want: 'shadow|false|continue|live-single|false|false|live-single-insufficient-aim-improvement|true|true|false|coverage-evidence-not-ready|true|true'
-    },
-    {
-      name: 'browserless fire-risk classification ignores future volley reserve',
-      got: (() => {
+      },
+      'shadow|false|continue|live-single|false|false|live-single-insufficient-aim-improvement|true|true|false|coverage-evidence-not-ready|true|true'),
+    checkCase('browserless fire-risk classification ignores future volley reserve',
+      () => {
         const self = { user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 2000 };
         const target = { user_id: 8, x: 8000, y: 0, vx: 50, vy: 0, hp: 80, active: true };
         const combatTargetState = {
@@ -21169,12 +18872,9 @@ async function runSelfTest() {
           aim.fireRiskClassification.affordabilityDegraded,
           aim.fireRiskClassification.evidence.join(',')
         ].join('|');
-      })(),
-      want: 'false|true|false|human-like-control'
-    },
-    {
-      name: 'browserless parallel movement marks physically unreachable intercept and stops probe fire',
-      got: (() => {
+      }, 'false|true|false|human-like-control'),
+    checkCase('browserless parallel movement marks physically unreachable intercept and stops probe fire',
+      () => {
         const aim = estimateAim(
           { user_id: 7, x: 4309, y: 63819, vx: 35, vy: -35, hp: 100, stamina_5s_remaining_milli: 10000 },
           { user_id: 8, x: 15266, y: 55314, vx: 35, vy: -35, hp: 72, active: true, moving: true },
@@ -21203,12 +18903,9 @@ async function runSelfTest() {
           gate.suppressFire,
           gate.reason
         ].join('|');
-      })(),
-      want: 'relative-linear-intercept-fallback|0|0|true|true|true|intercept-out-of-range-reacquire'
-    },
-    {
-      name: 'browserless high-entropy fire gate bounds exploration and preserves defense and finishing',
-      got: (() => {
+      }, 'relative-linear-intercept-fallback|0|0|true|true|true|intercept-out-of-range-reacquire'),
+    checkCase('browserless high-entropy fire gate bounds exploration and preserves defense and finishing',
+      () => {
         const exploring = evaluateHighEntropyFireGateCore({
           expectedHitProbability: 0.04,
           recentHitRate: 0,
@@ -21260,12 +18957,10 @@ async function runSelfTest() {
           finishing.reason,
           finishing.suppressFire
         ].join('|');
-      })(),
-      want: 'high-entropy-bounded-exploration|800|high-entropy-reacquire|true|high-entropy-defensive-throttle|1000|no-progress-finish-protected|false'
-    },
-    {
-      name: 'browserless established high-entropy combat ignores statistical fire suppression while moving',
-      got: (() => {
+      },
+      'high-entropy-bounded-exploration|800|high-entropy-reacquire|true|high-entropy-defensive-throttle|1000|no-progress-finish-protected|false'),
+    checkCase('browserless established high-entropy combat ignores statistical fire suppression while moving',
+      () => {
         const nowMs = 20000;
         const targetId = 8;
         const motionSamples = Array.from({ length: 30 }, (_, index) => ({
@@ -21354,12 +19049,9 @@ async function runSelfTest() {
           combat.shooting.commandSuppressed,
           combat.movement.dx !== 0 || combat.movement.dy !== 0
         ].join('|');
-      })(),
-      want: 'robust-trajectory-medoid-mixed/unknown|shared-fire-budget-exhausted|15|15|true|false|true'
-    },
-    {
-      name: 'browserless pre-dodge requires low-variation firing cadence before induce hold',
-      got: (() => {
+      }, 'robust-trajectory-medoid-mixed/unknown|shared-fire-budget-exhausted|15|15|true|false|true'),
+    checkCase('browserless pre-dodge requires low-variation firing cadence before induce hold',
+      () => {
         const self = { user_id: 7, x: 0, y: 0, vx: 50, vy: 0, hp: 100, stamina_5s_remaining_milli: 10000 };
         const target = { user_id: 8, x: 9500, y: 0, vx: 0, vy: 0, hp: 80, distance: 9500 };
         const samples = [1000, 1400, 1800, 2200].map(at => ({ at, newBulletCount: 1 }));
@@ -21379,12 +19071,9 @@ async function runSelfTest() {
         const regular = plan(0.05);
         const irregular = plan(0.8);
         return [regular.preDodge?.phase, regular.preDodge?.nextShotInMs, irregular.preDodge === null].join('|');
-      })(),
-      want: 'induce-hold|400|true'
-    },
-    {
-      name: 'browserless pre-dodge uses burst cadence and keeps command irregular and target-switch gates',
-      got: (() => {
+      }, 'induce-hold|400|true'),
+    checkCase('browserless pre-dodge uses burst cadence and keeps command irregular and target-switch gates',
+      () => {
         const behaviorFor = (ticks, currentTick) => {
           let behavior = null;
           ticks.forEach((createdTick, index) => {
@@ -21445,12 +19134,9 @@ async function runSelfTest() {
           irregularPlan.preDodge === null,
           switchedTarget.preDodgeBlockedReason
         ].join('|');
-      })(),
-      want: 'induce-hold|5|3|command-delay-too-high||true|shooting-phase-not-preparing'
-    },
-    {
-      name: 'browserless pre-dodge reports dynamic phase blockers instead of requiring an empty bullet field',
-      got: (() => {
+      }, 'induce-hold|5|3|command-delay-too-high||true|shooting-phase-not-preparing'),
+    checkCase('browserless pre-dodge reports dynamic phase blockers instead of requiring an empty bullet field',
+      () => {
         const self = { user_id: 7, x: 0, y: 0, vx: 50, vy: 0, hp: 100, stamina_5s_remaining_milli: 10000 };
         const target = { user_id: 8, x: 9000, y: 0, hp: 80, distance: 9000 };
         const behavior = {
@@ -21485,12 +19171,9 @@ async function runSelfTest() {
           allowed.shootingPhaseSource,
           stationary.preDodgeBlockedReason
         ].join('|');
-      })(),
-      want: 'induce-hold|true|predicted-created-tick-window|self-stationary'
-    },
-    {
-      name: 'browserless pre-dodge yields to threatening old bullets on the current movement path',
-      got: (() => {
+      }, 'induce-hold|true|predicted-created-tick-window|self-stationary'),
+    checkCase('browserless pre-dodge yields to threatening old bullets on the current movement path',
+      () => {
         const self = { user_id: 7, x: 0, y: 0, vx: 50, vy: 0, hp: 100, stamina_5s_remaining_milli: 10000 };
         const target = { user_id: 8, x: 9000, y: 0, hp: 80, distance: 9000 };
         const behavior = {
@@ -21526,12 +19209,9 @@ async function runSelfTest() {
           executionTiming: { p90Ticks: 5 }
         });
         return [plan.preDodge === null, plan.preDodgeBlockedReason, plan.dodge?.reason].join('|');
-      })(),
-      want: 'true|old-bullet-threat|direct-threat-dodge'
-    },
-    {
-      name: 'browserless proactive combat marginal roi confirms only sustained low-return pursuit',
-      got: (() => {
+      }, 'true|old-bullet-threat|direct-threat-dodge'),
+    checkCase('browserless proactive combat marginal roi confirms only sustained low-return pursuit',
+      () => {
         const target = { user_id: 8, userId: 8, name: 'low-return', x: 10000, y: 0, distance: 10000, hp: 100, drop: 38, active: true, combatIntent: 'profit' };
         const stateful = {
           combatTarget: { id: 8, firstSeenAt: 1000, intent: 'profit', originIntent: 'profit', hp: 100, lastDamageAt: 0 },
@@ -21589,12 +19269,9 @@ async function runSelfTest() {
           stableFallbackAlternative.bestAlternativeNetROI,
           stableFallbackAlternative.requiredRoi
         ].join('|');
-      })(),
-      want: 'true|false|true|false|true|true|true|true|false|0|false|true|0|20|17'
-    },
-    {
-      name: 'browserless proactive marginal roi excludes only current defensive risk evidence',
-      got: (() => {
+      }, 'true|false|true|false|true|true|true|true|false|0|false|true|0|20|17'),
+    checkCase('browserless proactive marginal roi excludes only current defensive risk evidence',
+      () => {
         const target = { user_id: 8, userId: 8, name: 'transitioning', distance: 9000, hp: 90, drop: 40, active: true, combatIntent: 'defensive' };
         const combat = { target, dryRun: { target, behavior: { recentHitRate: 0.05, dimensions: { shootingPhase: { state: 'idle' } } }, exchangeStopLoss: {} } };
         const baseState = {
@@ -21638,12 +19315,9 @@ async function runSelfTest() {
           stopped.excluded,
           stopped.ready
         ].join('|');
-      })(),
-      want: '|1|0|defensive-risk-evidence|recent-attributed-injury|recent-firing-while-closing||true'
-    },
-    {
-      name: 'browserless effective active reward ignores completion probability',
-      got: (() => {
+      }, '|1|0|defensive-risk-evidence|recent-attributed-injury|recent-firing-while-closing||true'),
+    checkCase('browserless effective active reward ignores completion probability',
+      () => {
         const target = { active: true, user_id: 8, hp: 60, drop: 100, distance: 6000 };
         const low = effectiveProfitReward(target, {
           combatCompletionByUserId: { 8: { probability: 0.2, source: 'test-low' } },
@@ -21665,12 +19339,9 @@ async function runSelfTest() {
           low.confidence.upperExpectedReward >= low.expectedReward,
           low.staminaCost > 0
         ].join('|');
-      })(),
-      want: '100|0.9|true|true|active-target-raw-drop|active-target-raw-drop|true|true|true|true'
-    },
-    {
-      name: 'browserless coin competition holds through missing frames and releases after fresh confirmations',
-      got: (() => {
+      }, '100|0.9|true|true|active-target-raw-drop|active-target-raw-drop|true|true|true|true'),
+    checkCase('browserless coin competition holds through missing frames and releases after fresh confirmations',
+      () => {
         const stateful = {};
         const self = { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, current_join_mode: 'Active' };
         const coin = { drop_id: 9611, amount: 1, x: 40000, y: 0 };
@@ -21705,12 +19376,9 @@ async function runSelfTest() {
           disappeared.activeCoinCompetition.released[0]?.releaseReason,
           stateful.coinCompetitionReleases.length
         ].join('|');
-      })(),
-      want: '0|false|0|true|0|1|1|2|1|competitor-confirmed-clear|coin-disappeared|2'
-    },
-    {
-      name: 'browserless coin competition audits a stronger replacement for the same coin',
-      got: (() => {
+      }, '0|false|0|true|0|1|1|2|1|competitor-confirmed-clear|coin-disappeared|2'),
+    checkCase('browserless coin competition audits a stronger replacement for the same coin',
+      () => {
         const stateful = {};
         const self = { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, current_join_mode: 'Active' };
         const coin = { drop_id: 9611, amount: 1, x: 40000, y: 0 };
@@ -21730,12 +19398,9 @@ async function runSelfTest() {
           Object.keys(stateful.coinCompetitionState || {}).length,
           stateful.coinCompetitionReleases.length
         ].join('|');
-      })(),
-      want: '28316|competitor-replaced-by-stronger|1|1'
-    },
-    {
-      name: 'browserless coin competition halves score for easy-kill-only race and blocks mixed race',
-      got: (() => {
+      }, '28316|competitor-replaced-by-stronger|1|1'),
+    checkCase('browserless coin competition halves score for easy-kill-only race and blocks mixed race',
+      () => {
         const self = {
           entity_id: 1,
           user_id: 7,
@@ -21833,12 +19498,9 @@ async function runSelfTest() {
           thresholdedFilteredCoin?.reward,
           Boolean(thresholdedCoin)
         ].join('|');
-      })(),
-      want: 'true|0|1|28315|20|10|0.5|1|0|false|true|10|false'
-    },
-    {
-      name: 'browserless combat engagement records motion samples for aim confidence',
-      got: (() => {
+      }, 'true|0|1|28315|20|10|0.5|1|0|false|true|10|false'),
+    checkCase('browserless combat engagement records motion samples for aim confidence',
+      () => {
         const stateful = {
           combatTarget: { id: 8, at: 1000, firstSeenAt: 1000, lastInRangeAt: 1000, lastDamageAt: 1000, hp: 80, intent: 'engaged' }
         };
@@ -21878,15 +19540,10 @@ async function runSelfTest() {
           stateful.combatTarget.closeBandReserve.consumedShots,
           stateful.combatTarget.closeBandReserve.remainingShots
         ].join('|');
-      })(),
-      want: '2|true|true|8|0|2'
-    },
-    {
-      name: 'browserless profit live first dodges passive incoming bullet owner',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+      }, '2|true|true|8|0|2'),
+    checkCase('browserless profit live first dodges passive incoming bullet owner',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 62,
             frameAgeMs: 100,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -21898,9 +19555,7 @@ async function runSelfTest() {
               { owner_user_id: 8, start_x: 5000, start_y: 0, target_x: 0, target_y: 0, created_tick: 60, expire_tick: 90, speed_per_tick: 500 }
             ],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+          }), {}, {
           nowMs: 1500,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -21916,18 +19571,13 @@ async function runSelfTest() {
           decision.combat.shooting.wouldShoot,
           decision.combat.shooting.reason
         ].join('|');
-      })(),
-      want: 'flee|safety|incoming-bullet-dodge|8|defensive|direct-threat-dodge|true|target-pressure-fire'
-    },
-    {
-      name: 'browserless recovery first dodges when incoming bullet hp rule does not require exit',
-      got: (() => {
+      }, 'flee|safety|incoming-bullet-dodge|8|defensive|direct-threat-dodge|true|target-pressure-fire'),
+    checkCase('browserless recovery first dodges when incoming bullet hp rule does not require exit',
+      () => {
         const stateful = {
           lastDecisionAction: { kind: 'recover', band: 'recover', reason: 'wait-for-full-stamina-and-hp' }
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 62,
             frameAgeMs: 0,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 88, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -21939,9 +19589,7 @@ async function runSelfTest() {
               { bullet_id: 21, owner_user_id: 8, start_x: 5000, start_y: 0, target_x: 0, target_y: 0, created_tick: 61, expire_tick: 91, speed_per_tick: 500 }
             ],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+          }), stateful, {
           nowMs: 2000,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -21958,18 +19606,13 @@ async function runSelfTest() {
           leaveRisk.attributableIncoming,
           leaveRisk.engagedTargetHp
         ].join('|');
-      })(),
-      want: 'flee|safety|incoming-bullet-dodge|false|8|true|true|100'
-    },
-    {
-      name: 'browserless realtime incoming bullet dodges without remembering attacker as dangerous',
-      got: (() => {
+      }, 'flee|safety|incoming-bullet-dodge|false|8|true|true|100'),
+    checkCase('browserless realtime incoming bullet dodges without remembering attacker as dangerous',
+      () => {
         const stateful = createBrowserlessDecisionState({
           lastDecisionAction: { kind: 'recover', band: 'recover', reason: 'wait-for-full-stamina-and-hp' }
         });
-        const decision = buildBrowserlessRealtimeControlDecision({
-          userId: 7,
-          realtime: {
+        const decision = buildBrowserlessRealtimeControlDecision(testPlayerState({
             tick: 62,
             receivedAtMs: 2000,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 88, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -21981,9 +19624,7 @@ async function runSelfTest() {
               { bullet_id: 21, owner_user_id: 8, start_x: 5000, start_y: 0, target_x: 0, target_y: 0, created_tick: 61, expire_tick: 91, speed_per_tick: 500 }
             ],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+          }), stateful, {
           nowMs: 2000,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -21998,18 +19639,13 @@ async function runSelfTest() {
           leaveRisk.reason || '',
           remembered === null
         ].join('|');
-      })(),
-      want: 'incoming-bullet-dodge|false|100||true'
-    },
-    {
-      name: 'browserless recovery records unattributed hp context while dodging after owner leaves frame',
-      got: (() => {
+      }, 'incoming-bullet-dodge|false|100||true'),
+    checkCase('browserless recovery records unattributed hp context while dodging after owner leaves frame',
+      () => {
         const stateful = createBrowserlessDecisionState({
           lastDecisionAction: { kind: 'recover', band: 'recover', reason: 'wait-for-full-stamina-and-hp' }
         });
-        const decision = buildBrowserlessRealtimeControlDecision({
-          userId: 7,
-          realtime: {
+        const decision = buildBrowserlessRealtimeControlDecision(testPlayerState({
             tick: 63,
             receivedAtMs: 2050,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 88, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -22020,9 +19656,7 @@ async function runSelfTest() {
               { bullet_id: 22, owner_user_id: 8, start_x: 4500, start_y: 0, target_x: 0, target_y: 0, created_tick: 62, expire_tick: 92, speed_per_tick: 500 }
             ],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+          }), stateful, {
           nowMs: 2050,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22037,27 +19671,13 @@ async function runSelfTest() {
           leaveRisk.engagedTargetCount,
           remembered === null
         ].join('|');
-      })(),
-      want: 'incoming-bullet-dodge|false|true|0|true'
-    },
-    {
-      name: 'browserless combat critical hp exits through safety action',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 62,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 15, stamina_5s_remaining_milli: 10000 },
-            entities: [
+      }, 'incoming-bullet-dodge|false|true|0|true'),
+    checkCase('browserless combat critical hp exits through safety action',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(62, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 15, stamina_5s_remaining_milli: 10000 }, [
               { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 15, stamina_5s_remaining_milli: 10000 },
               { entity_id: 2, user_id: 8, name: 'active', x: 1000, y: 0, hp: 80, current_join_mode: 'Active', firing: true, drop: 12 }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ], 100)), {}, {
           nowMs: 1500,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22072,27 +19692,13 @@ async function runSelfTest() {
           decision.action.target.userId,
           decision.combat.exit.reason
         ].join('|');
-      })(),
-      want: 'safety-exit|safety|combat-critical-hp-leave|true|8|combat-critical-hp-leave'
-    },
-    {
-      name: 'browserless production emergency hp floor exits at exact thirty even while ahead',
-      got: (() => {
-        const run = hp => buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 62,
-            frameAgeMs: 0,
-            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp, stamina_5s_remaining_milli: 10000 },
-            entities: [
+      }, 'safety-exit|safety|combat-critical-hp-leave|true|8|combat-critical-hp-leave'),
+    checkCase('browserless production emergency hp floor exits at exact thirty even while ahead',
+      () => {
+        const run = hp => buildBrowserlessDecision(testPlayerState(testRealtime(62, { entity_id: 1, user_id: 7, x: 0, y: 0, hp, stamina_5s_remaining_milli: 10000 }, [
               { entity_id: 1, user_id: 7, x: 0, y: 0, hp, stamina_5s_remaining_milli: 10000 },
               { entity_id: 2, user_id: 8, name: 'active', x: 5000, y: 0, hp: 3, current_join_mode: 'Active', firing: true, drop: 12 }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ])), {}, {
           nowMs: 1500,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22108,27 +19714,13 @@ async function runSelfTest() {
           aboveFloor.kind,
           aboveFloor.reason
         ].join('|');
-      })(),
-      want: 'safety-exit|combat-critical-hp-leave|true|30|safety-exit|combat-low-hp-secondary-leave'
-    },
-    {
-      name: 'browserless production emergency hp floor overrides easy-kill trust',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 62,
-            frameAgeMs: 0,
-            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 30, stamina_5s_remaining_milli: 10000 },
-            entities: [
+      }, 'safety-exit|combat-critical-hp-leave|true|30|safety-exit|combat-low-hp-secondary-leave'),
+    checkCase('browserless production emergency hp floor overrides easy-kill trust',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(62, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 30, stamina_5s_remaining_milli: 10000 }, [
               { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 30, stamina_5s_remaining_milli: 10000 },
               { entity_id: 2, user_id: 8, name: 'trusted', x: 5000, y: 0, hp: 3, current_join_mode: 'Active', firing: true, drop: 12 }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ])), {}, {
           nowMs: 1500,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22142,12 +19734,9 @@ async function runSelfTest() {
           decision.combat.exit?.rule,
           decision.combat.exit?.threshold
         ].join('|');
-      })(),
-      want: 'safety-exit|combat-critical-hp-leave|true|critical-hp|30'
-    },
-    {
-      name: 'browserless healthy combat ignores short-term damage rate',
-      got: (() => {
+      }, 'safety-exit|combat-critical-hp-leave|true|critical-hp|30'),
+    checkCase('browserless healthy combat ignores short-term damage rate',
+      () => {
         const buildStateful = peakAt => ({
           lastDecisionAction: { kind: 'combat-live', band: 'combat', reason: 'combat-live-realtime' },
           combatTarget: {
@@ -22172,17 +19761,10 @@ async function runSelfTest() {
         });
         const input = nowMs => ({
           userId: 7,
-          realtime: {
-            tick: 62,
-            frameAgeMs: 0,
-            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 82, stamina_5s_remaining_milli: 10000 },
-            entities: [
+          realtime: testRealtime(62, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 82, stamina_5s_remaining_milli: 10000 }, [
               { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 82, stamina_5s_remaining_milli: 10000 },
               { entity_id: 2, user_id: 8, name: 'mango', x: 5000, y: 0, hp: 46, current_join_mode: 'Active', firing: false, drop: 34 }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
+            ]),
           fallback: { coinDrops: [] },
           nowMs
         });
@@ -22214,15 +19796,10 @@ async function runSelfTest() {
           expired.action?.shouldLeave === true,
           expiredState.browserlessLeaveRisk.damageRatePeakHpPerSecond
         ].join('|');
-      })(),
-      want: 'recover|wait-for-full-stamina-and-hp|false|12|9.9|15|0|76|recover|wait-for-full-stamina-and-hp|false|0'
-    },
-    {
-      name: 'browserless profit live critical hp exits on out-of-range firing threat',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+      }, 'recover|wait-for-full-stamina-and-hp|false|12|9.9|15|0|76|recover|wait-for-full-stamina-and-hp|false|0'),
+    checkCase('browserless profit live critical hp exits on out-of-range firing threat',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 62,
             frameAgeMs: 100,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 15, stamina_5s_remaining_milli: 10000 },
@@ -22234,9 +19811,7 @@ async function runSelfTest() {
               { owner_user_id: 8, start_x: 20000, start_y: 0, target_x: 0, target_y: 0, created_tick: 40, expire_tick: 90, speed_per_tick: 500 }
             ],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+          }), {}, {
           nowMs: 1500,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22251,15 +19826,10 @@ async function runSelfTest() {
           decision.action.target?.userId || 'no-action-target',
           decision.combat.target?.userId || 'no-target'
         ].join('|');
-      })(),
-      want: 'safety-exit|safety|combat-critical-hp-leave|true|no-action-target|8'
-    },
-    {
-      name: 'browserless profit live critical hp exits on unknown incoming pressure',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+      }, 'safety-exit|safety|combat-critical-hp-leave|true|no-action-target|8'),
+    checkCase('browserless profit live critical hp exits on unknown incoming pressure',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 62,
             frameAgeMs: 100,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 15, stamina_5s_remaining_milli: 10000 },
@@ -22270,9 +19840,7 @@ async function runSelfTest() {
               { start_x: 1000, start_y: 0, target_x: 0, target_y: 0, created_tick: 40, expire_tick: 90, speed_per_tick: 500 }
             ],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+          }), {}, {
           nowMs: 1500,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22287,16 +19855,11 @@ async function runSelfTest() {
           decision.action.criticalPressure.bulletCount,
           decision.combat.target?.userId || 'no-target'
         ].join('|');
-      })(),
-      want: 'safety-exit|safety|combat-critical-hp-leave|true|1|no-target'
-    },
-    {
-      name: 'browserless profit live dodges when rapid damage hp rule does not require exit',
-      got: (() => {
+      }, 'safety-exit|safety|combat-critical-hp-leave|true|1|no-target'),
+    checkCase('browserless profit live dodges when rapid damage hp rule does not require exit',
+      () => {
         const stateful = {};
-        const base = {
-          userId: 7,
-          realtime: {
+        const base = testPlayerState({
             tick: 62,
             frameAgeMs: 100,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -22308,9 +19871,7 @@ async function runSelfTest() {
               { owner_user_id: 8, start_x: 20000, start_y: 0, target_x: 0, target_y: 0, created_tick: 40, expire_tick: 90, speed_per_tick: 500 }
             ],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        };
+          });
         buildBrowserlessDecision(base, stateful, {
           nowMs: 1000,
           controlMode: 'profit-live',
@@ -22346,12 +19907,9 @@ async function runSelfTest() {
           stateful.browserlessLeaveRisk.rapidDamage,
           stateful.browserlessLeaveRisk.engagedTargetHp
         ].join('|');
-      })(),
-      want: 'combat-live|combat-live-realtime|8|73|8|true|80'
-    },
-    {
-      name: 'browserless multi-attacker pressure uses mean enemy hp instead of unconditional third-party exit',
-      got: (() => {
+      }, 'combat-live|combat-live-realtime|8|73|8|true|80'),
+    checkCase('browserless multi-attacker pressure uses mean enemy hp instead of unconditional third-party exit',
+      () => {
         const run = selfHp => {
           const stateful = {
             combatTarget: { id: '36046', at: 61000, firstSeenAt: 1000, lastInRangeAt: 61000, name: 'yongren', hp: 58, active: true },
@@ -22412,12 +19970,9 @@ async function runSelfTest() {
           behind.decision.action.combatExit?.targetHp ?? '',
           behind.decision.action.combatExit?.engagedTargetCount ?? ''
         ].join('|');
-      })(),
-      want: 'combat-live|combat-live-realtime|36046|true|79|2|no-exit|combat-live-realtime||'
-    },
-    {
-      name: 'browserless third-party invulnerable pressure avoids without borrowing unrelated exchange damage',
-      got: (() => {
+      }, 'combat-live|combat-live-realtime|36046|true|79|2|no-exit|combat-live-realtime||'),
+    checkCase('browserless third-party invulnerable pressure avoids without borrowing unrelated exchange damage',
+      () => {
         const nowMs = 2000;
         const stateful = {
           browserlessLastSelf: { key: '7', hp: 82, at: 1000 },
@@ -22452,9 +20007,7 @@ async function runSelfTest() {
           max_hp: 100,
           stamina_5s_remaining_milli: 10000
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 63,
             frameAgeMs: 0,
             self,
@@ -22467,9 +20020,7 @@ async function runSelfTest() {
               { bullet_id: 99, owner_user_id: 9, start_x: 7000, start_y: 0, target_x: 0, target_y: 0, created_tick: 55, expire_tick: 85, speed_per_tick: 500 }
             ],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+          }), stateful, {
           nowMs,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22489,12 +20040,9 @@ async function runSelfTest() {
           pressure.actorInvulnerable,
           pressure.suppressionReason
         ].join('|');
-      })(),
-      want: 'flee|avoid-invulnerable-target|||9|||||'
-    },
-    {
-      name: 'browserless same attackable actor established combat suppresses a single old pressure bridge',
-      got: (() => {
+      }, 'flee|avoid-invulnerable-target|||9|||||'),
+    checkCase('browserless same attackable actor established combat suppresses a single old pressure bridge',
+      () => {
         const stateful = {
           browserlessLastSelf: { key: '7', hp: 100, at: 1000 },
           combatTarget: { id: '8', at: 1900, firstSeenAt: 500, name: 'same-target', hp: 100, active: true },
@@ -22508,9 +20056,7 @@ async function runSelfTest() {
           }
         };
         const self = { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 97, max_hp: 100, stamina_5s_remaining_milli: 10000 };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 63,
             frameAgeMs: 0,
             self,
@@ -22522,9 +20068,7 @@ async function runSelfTest() {
               { bullet_id: 100, owner_user_id: 8, start_x: 5000, start_y: 0, target_x: 0, target_y: 0, created_tick: 55, expire_tick: 85, speed_per_tick: 500 }
             ],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+          }), stateful, {
           nowMs: 2000,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22532,12 +20076,9 @@ async function runSelfTest() {
           combatHighHpDisadvantageGap: 20
         });
         return [decision.kind, decision.reason, decision.action.shouldLeave === true].join('|');
-      })(),
-      want: 'combat-live|combat-live-realtime|false'
-    },
-    {
-      name: 'browserless recent injury still dodges when the known fight is winning',
-      got: (() => {
+      }, 'combat-live|combat-live-realtime|false'),
+    checkCase('browserless recent injury still dodges when the known fight is winning',
+      () => {
         const stateful = {
           browserlessLastSelf: { key: '7', hp: 97, at: 1000 },
           combatMetrics: {
@@ -22549,9 +20090,7 @@ async function runSelfTest() {
             targetDamage: 54
           }
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 63,
             frameAgeMs: 100,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 94, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -22563,9 +20102,7 @@ async function runSelfTest() {
               { owner_user_id: 8, start_x: 20000, start_y: 0, target_x: 0, target_y: 0, created_tick: 40, expire_tick: 90, speed_per_tick: 500 }
             ],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+          }), stateful, {
           nowMs: 2000,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22579,12 +20116,9 @@ async function runSelfTest() {
           stateful.combatMetrics.lastTargetHp,
           decision.combat.target?.userId || 'no-target'
         ].join('|');
-      })(),
-      want: 'flee|incoming-bullet-dodge|94|64|8'
-    },
-    {
-      name: 'browserless recent injury keeps Eason metrics instead of switching to unrelated mango',
-      got: (() => {
+      }, 'flee|incoming-bullet-dodge|94|64|8'),
+    checkCase('browserless recent injury keeps Eason metrics instead of switching to unrelated mango',
+      () => {
         const stateful = {
           browserlessLastSelf: { key: '28886', hp: 73, at: 1000 },
           combatTarget: {
@@ -22630,11 +20164,7 @@ async function runSelfTest() {
         };
         const decision = buildBrowserlessDecision({
           userId: 28886,
-          realtime: {
-            tick: 1060847,
-            frameAgeMs: 0,
-            self,
-            entities: [
+          realtime: testRealtime(1060847, self, [
               self,
               {
                 entity_id: 1280,
@@ -22648,10 +20178,7 @@ async function runSelfTest() {
                 vx: 50,
                 drop: 7
               }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
+            ]),
           fallback: { coinDrops: [] }
         }, stateful, {
           nowMs: 2000,
@@ -22673,12 +20200,9 @@ async function runSelfTest() {
           decision.combat.metrics?.targetName,
           decision.combat.metrics?.lastTargetHp
         ].join('|');
-      })(),
-      want: 'recover|wait-for-full-stamina-and-hp|19677|Eason|49|recent-combat-metrics|false|mango|true|Eason|49'
-    },
-    {
-      name: 'browserless unattributed injury ignores unrelated ordinary active bystander',
-      got: (() => {
+      }, 'recover|wait-for-full-stamina-and-hp|19677|Eason|49|recent-combat-metrics|false|mango|true|Eason|49'),
+    checkCase('browserless unattributed injury ignores unrelated ordinary active bystander',
+      () => {
         const stateful = {
           browserlessLastSelf: { key: '7', hp: 73, at: 1000 }
         };
@@ -22692,13 +20216,7 @@ async function runSelfTest() {
           max_hp: 100,
           stamina_5s_remaining_milli: 10000
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 63,
-            frameAgeMs: 0,
-            self,
-            entities: [
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(63, self, [
               self,
               {
                 entity_id: 2,
@@ -22711,12 +20229,7 @@ async function runSelfTest() {
                 vx: 50,
                 drop: 7
               }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+            ])), stateful, {
           nowMs: 2000,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22730,12 +20243,9 @@ async function runSelfTest() {
           stateful.browserlessInjury.attributable,
           stateful.browserlessInjury.hasIncoming
         ].join('|');
-      })(),
-      want: 'recover|wait-for-full-stamina-and-hp|no-target|none|false|false'
-    },
-    {
-      name: 'browserless recent injury still exits against the same briefly missing losing target',
-      got: (() => {
+      }, 'recover|wait-for-full-stamina-and-hp|no-target|none|false|false'),
+    checkCase('browserless recent injury still exits against the same briefly missing losing target',
+      () => {
         const stateful = {
           browserlessLastSelf: { key: '7', hp: 80, at: 1000 },
           combatTarget: {
@@ -22772,18 +20282,7 @@ async function runSelfTest() {
           max_hp: 100,
           stamina_5s_remaining_milli: 10000
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 63,
-            frameAgeMs: 0,
-            self,
-            entities: [self],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(63, self, [self])), stateful, {
           nowMs: 2000,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22798,12 +20297,10 @@ async function runSelfTest() {
           decision.action.combatExit?.pressureTargetSource,
           decision.action.injury?.hasIncoming
         ].join('|');
-      })(),
-      want: 'safety-exit|combat-hp-disadvantage-leave|far-pressure|100|recent-realtime-combat-metrics|recent-combat-metrics|false'
-    },
-    {
-      name: 'browserless injury episode preserves the full hp-loss burst that triggers exit',
-      got: (() => {
+      },
+      'safety-exit|combat-hp-disadvantage-leave|far-pressure|100|recent-realtime-combat-metrics|recent-combat-metrics|false'),
+    checkCase('browserless injury episode preserves the full hp-loss burst that triggers exit',
+      () => {
         const stateful = {};
         const stateAt = (hp, tick) => {
           const self = {
@@ -22816,9 +20313,7 @@ async function runSelfTest() {
             max_hp: 100,
             stamina_5s_remaining_milli: 10000
           };
-          return {
-            userId: 7,
-            realtime: {
+          return testPlayerState({
               tick,
               frameAgeMs: 0,
               self,
@@ -22848,9 +20343,7 @@ async function runSelfTest() {
                 speed_per_tick: 500
               }],
               coinDrops: []
-            },
-            fallback: { coinDrops: [] }
-          };
+            });
         };
         const options = {
           controlMode: 'profit-live',
@@ -22890,12 +20383,9 @@ async function runSelfTest() {
           healedStateful.browserlessInjury?.totalHpDrop,
           healedStateful.browserlessInjury?.hitCount
         ].join('|');
-      })(),
-      want: 'combat-live|combat-live-realtime|1100|100|82|79|3|21|7|98|3|1'
-    },
-    {
-      name: 'browserless recent injury fallback does not apply primary hp-gap exit to secondary attacker',
-      got: (() => {
+      }, 'combat-live|combat-live-realtime|1100|100|82|79|3|21|7|98|3|1'),
+    checkCase('browserless recent injury fallback does not apply primary hp-gap exit to secondary attacker',
+      () => {
         const stateful = {
           browserlessLastSelf: { key: '7', hp: 80, at: 1000 },
           combatMetrics: {
@@ -22907,9 +20397,7 @@ async function runSelfTest() {
             targetDamage: 0
           }
         };
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 63,
             frameAgeMs: 100,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 65, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -22921,9 +20409,7 @@ async function runSelfTest() {
               { owner_user_id: 8, start_x: 20000, start_y: 0, target_x: 0, target_y: 0, created_tick: 40, expire_tick: 90, speed_per_tick: 500 }
             ],
             coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, stateful, {
+          }), stateful, {
           nowMs: 2000,
           controlMode: 'profit-live',
           combatEnabled: true,
@@ -22939,12 +20425,9 @@ async function runSelfTest() {
           decision.combat.target?.userId || 'no-target',
           decision.combat.exit?.rule || 'no-exit'
         ].join('|');
-      })(),
-      want: 'flee|incoming-bullet-dodge|false|secondary|8|no-exit'
-    },
-    {
-      name: 'browserless profit live exits after sustained active invulnerable pursuit',
-      got: (() => {
+      }, 'flee|incoming-bullet-dodge|false|secondary|8|no-exit'),
+    checkCase('browserless profit live exits after sustained active invulnerable pursuit',
+      () => {
         const stateful = {};
         const stateAt = (tick, nowMs) => ({
           userId: 7,
@@ -22986,12 +20469,9 @@ async function runSelfTest() {
           decision.action.pursuit.thresholdMs,
           stateful.browserlessPursuit.reason
         ].join('|');
-      })(),
-      want: 'safety-exit|safety|pursuit-leave|true|8|90000|45000|inside-danger-radius'
-    },
-    {
-      name: 'browserless active invulnerable pursuit leave keeps normal threshold near full hp',
-      got: (() => {
+      }, 'safety-exit|safety|pursuit-leave|true|8|90000|45000|inside-danger-radius'),
+    checkCase('browserless active invulnerable pursuit leave keeps normal threshold near full hp',
+      () => {
         const stateful = {};
         const stateAt = (tick, nowMs) => ({
           userId: 7,
@@ -23028,12 +20508,9 @@ async function runSelfTest() {
           stateful.browserlessPursuit?.thresholdMs,
           stateful.browserlessPursuit?.nonFullHp
         ].join('|');
-      })(),
-      want: 'true|60000|false'
-    },
-    {
-      name: 'browserless exchange stop loss state survives high-frequency engagement rebuild',
-      got: (() => {
+      }, 'true|60000|false'),
+    checkCase('browserless exchange stop loss state survives high-frequency engagement rebuild',
+      () => {
         const stateful = {};
         const options = {
           decisionState: stateful,
@@ -23132,12 +20609,9 @@ async function runSelfTest() {
           stateful.combatTarget.id,
           stateful.combatTarget.exchangeDegradationSinceAt
         ].join('|');
-      })(),
-      want: '21000|23880|2880|no-exit|true|false|9|0'
-    },
-    {
-      name: 'browserless stale exchange history cannot bypass fresh contact-entry safety',
-      got: (() => {
+      }, '21000|23880|2880|no-exit|true|false|9|0'),
+    checkCase('browserless stale exchange history cannot bypass fresh contact-entry safety',
+      () => {
         const stateful = {
           combatTarget: {
             id: 8,
@@ -23220,12 +20694,9 @@ async function runSelfTest() {
           exit.exit?.reason,
           stateful.combatTarget.exchangeRetreatSinceAt > 0
         ].join('|');
-      })(),
-      want: 'close-pressure|false|false|contact-entry-pre-dodge||close-pressure|false||false'
-    },
-    {
-      name: 'browserless combat low hp behind exits regardless no-damage window',
-      got: (() => {
+      }, 'close-pressure|false|false|contact-entry-pre-dodge||close-pressure|false||false'),
+    checkCase('browserless combat low hp behind exits regardless no-damage window',
+      () => {
         const stateful = {
           combatTarget: { id: 8, at: 1000, firstSeenAt: 1000, lastInRangeAt: 1000, lastDamageAt: 1000, hp: 90, intent: 'engaged' }
         };
@@ -23255,12 +20726,9 @@ async function runSelfTest() {
           combat.exit.targetHp,
           combat.exit.noDamageMs >= 8000
         ].join('|');
-      })(),
-      want: 'combat-low-hp-disadvantage-leave|40|90|true'
-    },
-    {
-      name: 'browserless recent established combat treats same-owner tail bullets as settlement pressure',
-      got: (() => {
+      }, 'combat-low-hp-disadvantage-leave|40|90|true'),
+    checkCase('browserless recent established combat treats same-owner tail bullets as settlement pressure',
+      () => {
         const nowMs = Date.parse('2026-07-17T09:09:42.776Z');
         const metrics = {
           targetId: '31361',
@@ -23308,12 +20776,9 @@ async function runSelfTest() {
           stale.active,
           mismatchedMetrics.active
         ].join('|');
-      })(),
-      want: 'true|post-kill-settlement-residual-threat|204|false|false|false'
-    },
-    {
-      name: 'browserless mango finish tail keeps settlement instead of early leave',
-      got: (() => {
+      }, 'true|post-kill-settlement-residual-threat|204|false|false|false'),
+    checkCase('browserless mango finish tail keeps settlement instead of early leave',
+      () => {
         const nowMs = Date.parse('2026-07-17T09:09:42.776Z');
         const stateful = {
           lastDecisionAction: { kind: 'combat-live', band: 'combat', reason: 'combat-live-realtime' },
@@ -23396,12 +20861,9 @@ async function runSelfTest() {
           decision.action.leaveRisk?.residualThreatContinuity?.active ?? false,
           stateful.postKillSettlement?.targetId
         ].join('|');
-      })(),
-      want: 'wait-for-full-stamina-and-hp|false|unconfirmed-tail|false|31361'
-    },
-    {
-      name: 'browserless new high-hp-gap target has no losing exchange evidence',
-      got: (() => {
+      }, 'wait-for-full-stamina-and-hp|false|unconfirmed-tail|false|31361'),
+    checkCase('browserless new high-hp-gap target has no losing exchange evidence',
+      () => {
         const combat = buildBrowserlessCombatDryRun({
           userId: 7,
           realtime: {
@@ -23419,12 +20881,9 @@ async function runSelfTest() {
           combat.disadvantageObservation === null,
           combat.shooting.wouldShoot
         ].join('|');
-      })(),
-      want: 'true|true|false'
-    },
-    {
-      name: 'browserless combat exits after confirmed exact 20 hp disadvantage boundary',
-      got: (() => {
+      }, 'true|true|false'),
+    checkCase('browserless combat exits after confirmed exact 20 hp disadvantage boundary',
+      () => {
         const stateful = {};
         const stateAt = nowMs => ({
           userId: 7,
@@ -23460,12 +20919,9 @@ async function runSelfTest() {
           combat.exit.disadvantageObservation.confirmedTargetDamage,
           combat.shooting.wouldShoot
         ].join('|');
-      })(),
-      want: 'combat-hp-disadvantage-leave|20|true|3|0|false'
-    },
-    {
-      name: 'browserless low hp disadvantage exits on any real deficit',
-      got: (() => {
+      }, 'combat-hp-disadvantage-leave|20|true|3|0|false'),
+    checkCase('browserless low hp disadvantage exits on any real deficit',
+      () => {
         const combatAt = (selfHp, targetHp) => buildBrowserlessCombatDryRun({
           userId: 7,
           realtime: {
@@ -23490,12 +20946,9 @@ async function runSelfTest() {
           narrow.exit.hpGap,
           equal.exit === null
         ].join('|');
-      })(),
-      want: 'combat-low-hp-disadvantage-leave|1|true'
-    },
-    {
-      name: 'browserless combat critical threshold is inclusive at the configured hp',
-      got: (() => {
+      }, 'combat-low-hp-disadvantage-leave|1|true'),
+    checkCase('browserless combat critical threshold is inclusive at the configured hp',
+      () => {
         const combatAt = selfHp => buildBrowserlessCombatDryRun({
           userId: 7,
           realtime: {
@@ -23520,12 +20973,9 @@ async function runSelfTest() {
           boundary.exit.reason,
           boundary.exit.selfHp
         ].join('|');
-      })(),
-      want: 'true|combat-critical-hp-leave|20'
-    },
-    {
-      name: 'browserless combat pressure no-damage does not override static hp rules',
-      got: (() => {
+      }, 'true|combat-critical-hp-leave|20'),
+    checkCase('browserless combat pressure no-damage does not override static hp rules',
+      () => {
         const stateful = {
           combatTarget: { id: 8, at: 1000, firstSeenAt: 1000, lastInRangeAt: 1000, lastDamageAt: 1000, hp: 90, intent: 'engaged' }
         };
@@ -23555,12 +21005,9 @@ async function runSelfTest() {
           combat.shooting.wouldShoot,
           stateful.combatTarget.noDamageMs >= 10000
         ].join('|');
-      })(),
-      want: 'true|true|true'
-    },
-    {
-      name: 'browserless combat efficiency stop-loss triggers without shots and counts missing target time outside closer range',
-      got: (() => {
+      }, 'true|true|true'),
+    checkCase('browserless combat efficiency stop-loss triggers without shots and counts missing target time outside closer range',
+      () => {
         const stateful = {};
         const options = {
           nowMs: 1000,
@@ -23631,12 +21078,9 @@ async function runSelfTest() {
           exit.exit?.target?.name,
           exit.exit?.target?.authority
         ].join('|');
-      })(),
-      want: '0|true|true|true|5000|true||||||'
-    },
-    {
-      name: 'browserless combat finish pressure uses the combat window',
-      got: (() => {
+      }, '0|true|true|true|5000|true||||||'),
+    checkCase('browserless combat finish pressure uses the combat window',
+      () => {
         const combat = buildBrowserlessCombatDryRun({
           userId: 7,
           realtime: {
@@ -23662,12 +21106,9 @@ async function runSelfTest() {
           combat.shooting.wouldShoot,
           combat.shooting.commandSuppressed
         ].join('|');
-      })(),
-      want: 'true|finish|finish-low-threat|true|true'
-    },
-    {
-      name: 'browserless combat dry-run computes quadratic intercept without future stamina blocking fire',
-      got: (() => {
+      }, 'true|finish|finish-low-threat|true|true'),
+    checkCase('browserless combat dry-run computes quadratic intercept without future stamina blocking fire',
+      () => {
         const aim = estimateAim(
           { user_id: 7, x: 0, y: 0 },
           { user_id: 8, x: 1000, y: 0, vx: 100, vy: 0 },
@@ -23708,12 +21149,10 @@ async function runSelfTest() {
           combat.shooting.wouldShoot,
           combat.shooting.commandSuppressed
         ].join('|');
-      })(),
-      want: 'quadratic-intercept|1875|true|quadratic-intercept|unavoidable-current-shot|pressure|target-pressure-fire|false|true'
-    },
-    {
-      name: 'browserless combat fire treats unknown self stamina as unknown not zero',
-      got: (() => {
+      },
+      'quadratic-intercept|1875|true|quadratic-intercept|unavoidable-current-shot|pressure|target-pressure-fire|false|true'),
+    checkCase('browserless combat fire treats unknown self stamina as unknown not zero',
+      () => {
         const combat = buildBrowserlessCombatDryRun({
           userId: 7,
           realtime: {
@@ -23734,25 +21173,15 @@ async function runSelfTest() {
           combat.shooting.stamina5s === null,
           combat.self.stamina5s === null
         ].join('|');
-      })(),
-      want: 'normal|normal-fire|true|true|true|true'
-    },
-    {
-      name: 'browserless combat uses snapshot-enriched self stamina',
-      got: (() => {
+      }, 'normal|normal-fire|true|true|true|true'),
+    checkCase('browserless combat uses snapshot-enriched self stamina',
+      () => {
         const decision = buildBrowserlessDecision({
           userId: 7,
-          realtime: {
-            tick: 64,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 90 },
-            entities: [
+          realtime: testRealtime(64, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 90 }, [
               { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 90 },
               { entity_id: 2, user_id: 8, name: 'active', x: 1000, y: 0, hp: 90, current_join_mode: 'Active', firing: true, drop: 8 }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
+            ], 100),
           fallback: {
             tick: 64,
             frameAgeMs: 100,
@@ -23779,27 +21208,13 @@ async function runSelfTest() {
           decision.combat.shooting.reason,
           decision.combat.shooting.wouldShoot
         ].join('|');
-      })(),
-      want: 'true|500|500|snapshot|normal|normal-fire|false'
-    },
-    {
-      name: 'browserless decision adapter exposes combat dry-run action without firing',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 63,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 5000 },
-            entities: [
+      }, 'true|500|500|snapshot|normal|normal-fire|false'),
+    checkCase('browserless decision adapter exposes combat dry-run action without firing',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(63, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 5000 }, [
               { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 5000 },
               { entity_id: 2, user_id: 8, name: 'active', x: 1000, y: 0, hp: 80, current_join_mode: 'Active', firing: true, drop: 8 }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ], 100)), {}, {
           nowMs: 1200,
           controlMode: 'combat-dry-run',
           combatProactiveActiveMinStamina5s: 0,
@@ -23814,27 +21229,13 @@ async function runSelfTest() {
           decision.combat.shooting.commandSuppressed,
           Object.prototype.hasOwnProperty.call(decision.action, 'command')
         ].join('|');
-      })(),
-      want: 'combat-dry-run|combat-dry-run|combat-dry-run-realtime|exact|true|true|false'
-    },
-    {
-      name: 'browserless combat live remains suppressed without explicit enable flag',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 64,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 5000 },
-            entities: [
+      }, 'combat-dry-run|combat-dry-run|combat-dry-run-realtime|exact|true|true|false'),
+    checkCase('browserless combat live remains suppressed without explicit enable flag',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(64, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 5000 }, [
               { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 5000 },
               { entity_id: 2, user_id: 8, name: 'active', x: 1000, y: 0, hp: 80, current_join_mode: 'Active', firing: true, drop: 8 }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ], 100)), {}, {
           nowMs: 1200,
           controlMode: 'combat-live',
           combatEnabled: false,
@@ -23848,12 +21249,9 @@ async function runSelfTest() {
           decision.combat.shooting.wouldShoot,
           decision.combat.shooting.commandSuppressed
         ].join('|');
-      })(),
-      want: 'combat-candidate|combat-candidate|false|true|true'
-    },
-    {
-      name: 'browserless decision adapter waits without realtime self',
-      got: (() => {
+      }, 'combat-candidate|combat-candidate|false|true|true'),
+    checkCase('browserless decision adapter waits without realtime self',
+      () => {
         const decision = buildBrowserlessDecision({
           userId: 7,
           realtime: { self: null, entities: [], bullets: [], frameAgeMs: null },
@@ -23865,12 +21263,9 @@ async function runSelfTest() {
           decision.action.kind,
           decision.input.dataGaps.includes('missing-realtime-self')
         ].join('|');
-      })(),
-      want: 'wait|missing-realtime-self|wait|true'
-    },
-    {
-      name: 'browserless action adapter maps coin target to velocity only',
-      got: (() => {
+      }, 'wait|missing-realtime-self|wait|true'),
+    checkCase('browserless action adapter maps coin target to velocity only',
+      () => {
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
           now: () => 1000 + commands.length * 600,
@@ -23913,12 +21308,9 @@ async function runSelfTest() {
           state.lastSettlement.reason,
           !commands.join(',').includes('shoot')
         ].join('|');
-      })(),
-      want: 'true|1|0|velocity|vel 1 0|1|false|movement-not-observed|true|movement-progress-observed|true'
-    },
-    {
-      name: 'browserless movement attribution marks one causal command exact',
-      got: (() => {
+      }, 'true|1|0|velocity|vel 1 0|1|false|movement-not-observed|true|movement-progress-observed|true'),
+    checkCase('browserless movement attribution marks one causal command exact',
+      () => {
         const result = attributeVelocityTransition([
           { sequence: 1, commandId: 11, dx: 1, dy: 0, requestedAtMs: 100, observedTick: 10, directionGeneration: 1 }
         ], { dx: 1, dy: 0 }, { receivedAtMs: 200, tick: 12 });
@@ -23930,12 +21322,9 @@ async function runSelfTest() {
           result.tickDelayUpper,
           result.commandId
         ].join('|');
-      })(),
-      want: 'exact|100|100|2|2|11'
-    },
-    {
-      name: 'browserless movement attribution keeps same-direction repeats bounded',
-      got: (() => {
+      }, 'exact|100|100|2|2|11'),
+    checkCase('browserless movement attribution keeps same-direction repeats bounded',
+      () => {
         const result = attributeVelocityTransition([
           { sequence: 1, commandId: 11, dx: 1, dy: 0, requestedAtMs: 100, observedTick: 10 },
           { sequence: 2, commandId: 12, dx: 1, dy: 0, requestedAtMs: 140, observedTick: 11 }
@@ -23949,12 +21338,9 @@ async function runSelfTest() {
           result.tickDelayUpper,
           result.replacementCount
         ].join('|');
-      })(),
-      want: 'bounded|2|80|120|2|3|1'
-    },
-    {
-      name: 'browserless movement attribution marks A-B-A ambiguous',
-      got: (() => {
+      }, 'bounded|2|80|120|2|3|1'),
+    checkCase('browserless movement attribution marks A-B-A ambiguous',
+      () => {
         const result = attributeVelocityTransition([
           { sequence: 1, commandId: 11, dx: 1, dy: 0, requestedAtMs: 100, observedTick: 10 },
           { sequence: 2, commandId: 12, dx: -1, dy: 0, requestedAtMs: 130, observedTick: 11 },
@@ -23970,12 +21356,9 @@ async function runSelfTest() {
           result.replacementCount,
           result.commandId
         ].join('|');
-      })(),
-      want: 'ambiguous-reversal|2|60|120|2|4|2|'
-    },
-    {
-      name: 'browserless movement attribution keeps a previously replaced old direction ambiguous',
-      got: (() => {
+      }, 'ambiguous-reversal|2|60|120|2|4|2|'),
+    checkCase('browserless movement attribution keeps a previously replaced old direction ambiguous',
+      () => {
         const result = attributeVelocityTransition([
           {
             sequence: 1,
@@ -23994,22 +21377,16 @@ async function runSelfTest() {
           result.replacementCount,
           result.commandId
         ].join('|');
-      })(),
-      want: 'ambiguous-reversal|1|1|'
-    },
-    {
-      name: 'browserless movement attribution reports unmatched transitions',
-      got: (() => {
+      }, 'ambiguous-reversal|1|1|'),
+    checkCase('browserless movement attribution reports unmatched transitions',
+      () => {
         const result = attributeVelocityTransition([
           { sequence: 1, commandId: 11, dx: 1, dy: 0, requestedAtMs: 100, observedTick: 10 }
         ], { dx: 0, dy: 1 }, { receivedAtMs: 200, tick: 12 });
         return [result.attributionConfidence, result.candidateCommandCount, result.wallDelayMsUpper].join('|');
-      })(),
-      want: 'unmatched|0|'
-    },
-    {
-      name: 'browserless movement timing learns only exact samples once ready',
-      got: (() => {
+      }, 'unmatched|0|'),
+    checkCase('browserless movement timing learns only exact samples once ready',
+      () => {
         const timing = movementTimingSummary([
           { attributionConfidence: 'exact', tickDelayUpper: 2, wallDelayMsUpper: 100 },
           { attributionConfidence: 'exact', tickDelayUpper: 3, wallDelayMsUpper: 150 },
@@ -24020,12 +21397,9 @@ async function runSelfTest() {
           { attributionConfidence: 'ambiguous-reversal', tickDelayUpper: 1, wallDelayMsUpper: 50 }
         ]);
         return [timing.exactReady, timing.medianTicks, timing.p90Ticks, timing.boundedSampleCount, timing.ambiguousSampleCount].join('|');
-      })(),
-      want: 'true|3|4|1|1'
-    },
-    {
-      name: 'browserless movement timing ignores exact samples without measurable bounds',
-      got: (() => {
+      }, 'true|3|4|1|1'),
+    checkCase('browserless movement timing ignores exact samples without measurable bounds',
+      () => {
         const timing = movementTimingSummary([
           { attributionConfidence: 'exact', tickDelayUpper: null, wallDelayMsUpper: null }
         ], []);
@@ -24036,20 +21410,12 @@ async function runSelfTest() {
           timing.medianWallMs,
           timing.source
         ].join('|');
-      })(),
-      want: '0|2|5||startup-default'
-    },
-    {
-      name: 'browserless movement timing records exact tick and wall stages',
-      got: (() => {
+      }, '0|2|5||startup-default'),
+    checkCase('browserless movement timing records exact tick and wall stages',
+      () => {
         let nowMs = 1000;
         const store = createBrowserlessStateStore({ userId: 7, now: () => nowMs });
-        store.ingestFrame({
-          type: 'pos',
-          tick: 10,
-          entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, vx: 0, vy: 0, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: nowMs });
+        store.ingestFrame(testPos(10, [{ entity_id: 1, user_id: 7, x: 0, y: 0, vx: 0, vy: 0, hp: 100 }]), { receivedAtMs: nowMs });
         store.recordVelocityRequest({
           commandId: 21,
           dx: 1,
@@ -24063,12 +21429,7 @@ async function runSelfTest() {
           reason: 'safe-dodge'
         });
         nowMs = 1100;
-        store.ingestFrame({
-          type: 'pos',
-          tick: 12,
-          entities: [{ entity_id: 1, user_id: 7, x: 50, y: 0, vx: 50, vy: 0, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: nowMs });
+        store.ingestFrame(testPos(12, [{ entity_id: 1, user_id: 7, x: 50, y: 0, vx: 50, vy: 0, hp: 100 }]), { receivedAtMs: nowMs });
         const transition = store.getCommandState(nowMs).movement.actualVelocityTransitions[0];
         return [
           transition.attributionConfidence,
@@ -24081,12 +21442,9 @@ async function runSelfTest() {
           transition.pendingDepthAtSend,
           transition.candidateCommandCount
         ].join('|');
-      })(),
-      want: 'exact|90|2|10|4|6|10|0|1'
-    },
-    {
-      name: 'movement latency replay reports local stages and logged rollout reduction',
-      got: () => withTempDirForTest(async dir => {
+      }, 'exact|90|2|10|4|6|10|0|1'),
+    deferredCase('movement latency replay reports local stages and logged rollout reduction',
+      () => withTempDirForTest(async dir => {
         const battleFile = path.join(dir, 'battle.jsonl');
         const runnerFile = path.join(dir, 'runner.jsonl');
         const wsFile = path.join(dir, 'ws.jsonl');
@@ -24201,27 +21559,16 @@ async function runSelfTest() {
           replay.rolloutAccepted,
           replay.accepted
         ].join('|');
-      }),
-      want: '1|12|3|15|0|2|0|3|1|logged-applied|0|true|true'
-    },
-    {
-      name: 'browserless replaced movement commands remain in Dodge schedule when attribution is ambiguous',
-      got: (() => {
+      }), '1|12|3|15|0|2|0|3|1|logged-applied|0|true|true'),
+    checkCase('browserless replaced movement commands remain in Dodge schedule when attribution is ambiguous',
+      () => {
         let nowMs = 1000;
         const store = createBrowserlessStateStore({ userId: 7, now: () => nowMs });
-        store.ingestFrame({
-          type: 'pos', tick: 10,
-          entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, vx: 0, vy: 0, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: nowMs });
+        store.ingestFrame(testPos(10, [{ entity_id: 1, user_id: 7, x: 0, y: 0, vx: 0, vy: 0, hp: 100 }]), { receivedAtMs: nowMs });
         store.recordVelocityRequest({ commandId: 31, dx: 1, dy: 0, observedTick: 10, requestedAtMs: 1001 });
         store.recordVelocityRequest({ commandId: 32, dx: -1, dy: 0, observedTick: 10, requestedAtMs: 1010 });
         nowMs = 1050;
-        store.ingestFrame({
-          type: 'pos', tick: 11,
-          entities: [{ entity_id: 1, user_id: 7, x: 50, y: 0, vx: 50, vy: 0, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: nowMs });
+        store.ingestFrame(testPos(11, [{ entity_id: 1, user_id: 7, x: 50, y: 0, vx: 50, vy: 0, hp: 100 }]), { receivedAtMs: nowMs });
         const movement = store.getDecisionState(nowMs).command.movement;
         return [
           movement.actualVelocityTransitions[0]?.attributionConfidence,
@@ -24231,33 +21578,18 @@ async function runSelfTest() {
           movement.pendingVelocityCommands[0]?.directionGeneration,
           movement.pendingVelocityCommands[1]?.directionGeneration
         ].join('|');
-      })(),
-      want: 'ambiguous-reversal|2|31|32|1|2'
-    },
-    {
-      name: 'browserless visible replacement does not make an older reversed command exact later',
-      got: (() => {
+      }, 'ambiguous-reversal|2|31|32|1|2'),
+    checkCase('browserless visible replacement does not make an older reversed command exact later',
+      () => {
         let nowMs = 1000;
         const store = createBrowserlessStateStore({ userId: 7, now: () => nowMs });
-        store.ingestFrame({
-          type: 'pos', tick: 10,
-          entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, vx: 0, vy: 0, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: nowMs });
+        store.ingestFrame(testPos(10, [{ entity_id: 1, user_id: 7, x: 0, y: 0, vx: 0, vy: 0, hp: 100 }]), { receivedAtMs: nowMs });
         store.recordVelocityRequest({ commandId: 41, dx: 1, dy: 0, observedTick: 10, requestedAtMs: 1001 });
         store.recordVelocityRequest({ commandId: 42, dx: -1, dy: 0, observedTick: 10, requestedAtMs: 1010 });
         nowMs = 1050;
-        store.ingestFrame({
-          type: 'pos', tick: 11,
-          entities: [{ entity_id: 1, user_id: 7, x: -50, y: 0, vx: -50, vy: 0, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: nowMs });
+        store.ingestFrame(testPos(11, [{ entity_id: 1, user_id: 7, x: -50, y: 0, vx: -50, vy: 0, hp: 100 }]), { receivedAtMs: nowMs });
         nowMs = 1100;
-        store.ingestFrame({
-          type: 'pos', tick: 12,
-          entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, vx: 50, vy: 0, hp: 100 }],
-          bullets: []
-        }, { receivedAtMs: nowMs });
+        store.ingestFrame(testPos(12, [{ entity_id: 1, user_id: 7, x: 0, y: 0, vx: 50, vy: 0, hp: 100 }]), { receivedAtMs: nowMs });
         const movement = store.getCommandState(nowMs).movement;
         return [
           movement.actualVelocityTransitions[0]?.attributionConfidence,
@@ -24266,12 +21598,9 @@ async function runSelfTest() {
           movement.actualVelocityTransitions[1]?.replacementCount,
           movement.timing.exactSampleCount
         ].join('|');
-      })(),
-      want: 'exact|42|ambiguous-reversal|1|1'
-    },
-    {
-      name: 'combat movement stability holds the current robust-safe generation',
-      got: (() => {
+      }, 'exact|42|ambiguous-reversal|1|1'),
+    checkCase('combat movement stability holds the current robust-safe generation',
+      () => {
         const result = stabilizeCombatMovementDirectionCore({
           nowMs: 1100,
           tick: 103,
@@ -24290,12 +21619,9 @@ async function runSelfTest() {
           }
         }, { minimumCpaCm: 200, materialCpaGainCm: 75 });
         return [result.held, result.direction.dx, result.direction.dy, result.state.generation, result.settlementWindowTicks, result.newDirectHits].join('|');
-      })(),
-      want: 'true|1|0|3|5|0'
-    },
-    {
-      name: 'combat movement stability immediately releases for fewer direct hits',
-      got: (() => {
+      }, 'true|1|0|3|5|0'),
+    checkCase('combat movement stability immediately releases for fewer direct hits',
+      () => {
         const result = stabilizeCombatMovementDirectionCore({
           nowMs: 1050,
           tick: 101,
@@ -24314,12 +21640,9 @@ async function runSelfTest() {
           }
         }, { minimumCpaCm: 200 });
         return [result.held, result.direction.dx, result.direction.dy, result.state.generation, result.reason, result.release.reducedHits].join('|');
-      })(),
-      want: 'false|0|-1|2|movement-stability-immediate-safety-release|true'
-    },
-    {
-      name: 'combat movement stability suppresses safe A-B-A without material gain',
-      got: (() => {
+      }, 'false|0|-1|2|movement-stability-immediate-safety-release|true'),
+    checkCase('combat movement stability suppresses safe A-B-A without material gain',
+      () => {
         const result = stabilizeCombatMovementDirectionCore({
           nowMs: 1100,
           tick: 102,
@@ -24338,12 +21661,9 @@ async function runSelfTest() {
           }
         });
         return [result.held, result.rapidReversal, result.reason, result.state.counters.rapidReversalSuppressed].join('|');
-      })(),
-      want: 'true|true|movement-stability-a-b-a-suppressed|1'
-    },
-    {
-      name: 'combat safe lane latch treats material CPA gain as settlement-only evidence',
-      got: (() => {
+      }, 'true|true|movement-stability-a-b-a-suppressed|1'),
+    checkCase('combat safe lane latch treats material CPA gain as settlement-only evidence',
+      () => {
         const result = stabilizeCombatMovementDirectionCore({
           nowMs: 1100,
           tick: 101,
@@ -24370,12 +21690,9 @@ async function runSelfTest() {
           result.state.generation,
           result.state.counters.hardReleases
         ].join('|');
-      })(),
-      want: 'true|1|1|movement-stability-safe-settlement-hold|true|1|0'
-    },
-    {
-      name: 'combat safe lane latch absorbs a long-flight alternating candidate sequence',
-      got: (() => {
+      }, 'true|1|1|movement-stability-safe-settlement-hold|true|1|0'),
+    checkCase('combat safe lane latch absorbs a long-flight alternating candidate sequence',
+      () => {
         // 2026-10-20 battle 29650_1792427898003, bullet #6878: the logged
         // candidate alternated 1,1 -> -1,-1 -> 1,1 -> -1,-1 while 1,1 stayed
         // robust-safe. Keep the safe lane instead of spending commands on each
@@ -24409,12 +21726,9 @@ async function runSelfTest() {
           selected.push(`${result.direction.dx},${result.direction.dy}`);
         }
         return [selected.join('>'), state.counters.suppressedSwitches, state.counters.appliedSwitches].join('|');
-      })(),
-      want: '1,1>1,1>1,1>1,1>1,1>1,1|3|0'
-    },
-    {
-      name: 'combat safe lane latch never leaves a safe lane for a worse candidate',
-      got: (() => {
+      }, '1,1>1,1>1,1>1,1>1,1>1,1|3|0'),
+    checkCase('combat safe lane latch never leaves a safe lane for a worse candidate',
+      () => {
         const result = stabilizeCombatMovementDirectionCore({
           nowMs: 1500,
           tick: 110,
@@ -24433,12 +21747,9 @@ async function runSelfTest() {
           }
         }, { minimumCpaCm: 200 });
         return [result.held, result.direction.dx, result.direction.dy, result.reason, result.state.generation].join('|');
-      })(),
-      want: 'true|1|1|movement-stability-safe-lane-retained|1'
-    },
-    {
-      name: 'combat safe lane latch still accepts a sustained better safe lane',
-      got: (() => {
+      }, 'true|1|1|movement-stability-safe-lane-retained|1'),
+    checkCase('combat safe lane latch still accepts a sustained better safe lane',
+      () => {
         const base = {
           targetId: '8',
           engagementId: '8:1000',
@@ -24459,12 +21770,9 @@ async function runSelfTest() {
         const third = stabilizeCombatMovementDirectionCore({ ...base, nowMs: 1150, tick: 103, previousState: second.state }, { minimumCpaCm: 200 });
         const fourth = stabilizeCombatMovementDirectionCore({ ...base, nowMs: 1200, tick: 104, previousState: third.state }, { minimumCpaCm: 200 });
         return [first.held, second.held, third.held, fourth.held, fourth.direction.dx, fourth.direction.dy, fourth.reason].join('|');
-      })(),
-      want: 'true|true|true|false|0|1|movement-stability-window-expired'
-    },
-    {
-      name: 'combat safe lane latch clears immediately when visible threat evidence ends',
-      got: (() => {
+      }, 'true|true|true|false|0|1|movement-stability-window-expired'),
+    checkCase('combat safe lane latch clears immediately when visible threat evidence ends',
+      () => {
         const result = stabilizeCombatMovementDirectionCore({
           nowMs: 1100,
           tick: 101,
@@ -24479,12 +21787,9 @@ async function runSelfTest() {
           }
         });
         return [result.held, String(result.state), result.direction.dx, result.direction.dy, result.reason].join('|');
-      })(),
-      want: 'false|null|0|1|movement-stability-threat-clear'
-    },
-    {
-      name: 'browserless combat clears movement stability without realtime self or target',
-      got: (() => {
+      }, 'false|null|0|1|movement-stability-threat-clear'),
+    checkCase('browserless combat clears movement stability without realtime self or target',
+      () => {
         const stateful = {
           combatMovementStability: { targetId: '8', engagementId: '8:1000', direction: { dx: 1, dy: 0 } }
         };
@@ -24493,12 +21798,9 @@ async function runSelfTest() {
           realtime: { tick: 100, self: null, entities: [], bullets: [] }
         }, { decisionState: stateful, nowMs: 1000 });
         return stateful.combatMovementStability;
-      })(),
-      want: null
-    },
-    {
-      name: 'browserless combat retains one authoritative dodge threat field without metrics duplication',
-      got: (() => {
+      }, null),
+    checkCase('browserless combat retains one authoritative dodge threat field without metrics duplication',
+      () => {
         const self = {
           entity_id: 1,
           user_id: 7,
@@ -24557,12 +21859,9 @@ async function runSelfTest() {
           combat.movement?.movementStability?.legacyStabilityEnabled,
           combat.movement?.movementStability?.safeLaneLatchEnabled
         ].join('|');
-      })(),
-      want: 'true|true|false|true|false|true'
-    },
-    {
-      name: 'browserless action adapter maps seek-coin target to velocity',
-      got: (() => {
+      }, 'true|true|false|true|false|true'),
+    checkCase('browserless action adapter maps seek-coin target to velocity',
+      () => {
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
           now: () => 1000 + commands.length * 600,
@@ -24592,12 +21891,9 @@ async function runSelfTest() {
           commands.join(','),
           !commands.join(',').includes('shoot')
         ].join('|');
-      })(),
-      want: 'velocity|move-to-target|1|0|vel 1 0|true'
-    },
-    {
-      name: 'browserless action adapter detects coordinate settlement stall',
-      got: (() => {
+      }, 'velocity|move-to-target|1|0|vel 1 0|true'),
+    checkCase('browserless action adapter detects coordinate settlement stall',
+      () => {
         let t = 1000;
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
@@ -24668,12 +21964,10 @@ async function runSelfTest() {
           progressed.noProgressMs,
           commands[commands.length - 1]
         ].join('|');
-      })(),
-      want: 'false|4999|true|action-settlement-stalled|5000|action-settlement-stalled|false|transport-recovery|false|true|false|1|4999|vel 0 0'
-    },
-    {
-      name: 'browserless safety exits combat movement stall early but keeps ordinary stall transport-only',
-      got: (() => {
+      },
+      'false|4999|true|action-settlement-stalled|5000|action-settlement-stalled|false|transport-recovery|false|true|false|1|4999|vel 0 0'),
+    checkCase('browserless safety exits combat movement stall early but keeps ordinary stall transport-only',
+      () => {
         const state = {
           realtime: {
             self: { user_id: 7, hp: 100, stamina_5s_remaining_milli: 6000 },
@@ -24728,12 +22022,10 @@ async function runSelfTest() {
           ordinary.classification,
           ordinary.detail.movementSafety.thresholdMs
         ].join('|');
-      })(),
-      want: 'combat-action-settlement-stalled|true|exit|false|true|2500|combat-action|action-settlement-stalled|false|transport-recovery|5000'
-    },
-    {
-      name: 'browserless outbound control health escalates fresh inbound and stale visible control asymmetry',
-      got: (() => {
+      },
+      'combat-action-settlement-stalled|true|exit|false|true|2500|combat-action|action-settlement-stalled|false|transport-recovery|5000'),
+    checkCase('browserless outbound control health escalates fresh inbound and stale visible control asymmetry',
+      () => {
         const nowMs = 5000;
         const state = {
           realtime: {
@@ -24793,12 +22085,10 @@ async function runSelfTest() {
           event.detail.failureModes.join(','),
           event.shouldLeave
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|900|900|measured-command-delay|realtime-transport-degraded|outbound-control|true'
-    },
-    {
-      name: 'browserless inbound transport degradation exits only under hostile pressure',
-      got: (() => {
+      },
+      'true|true|true|true|true|900|900|measured-command-delay|realtime-transport-degraded|outbound-control|true'),
+    checkCase('browserless inbound transport degradation exits only under hostile pressure',
+      () => {
         const state = {
           realtime: {
             tick: 200,
@@ -24853,12 +22143,9 @@ async function runSelfTest() {
           ordinary.reason,
           ordinary.ok
         ].join('|');
-      })(),
-      want: 'realtime-transport-degraded|inbound-latency,frame-loss|true|safe|true'
-    },
-    {
-      name: 'browserless trusted easy-kill stall uses ordinary recovery until direct threat evidence appears',
-      got: (() => {
+      }, 'realtime-transport-degraded|inbound-latency,frame-loss|true|safe|true'),
+    checkCase('browserless trusted easy-kill stall uses ordinary recovery until direct threat evidence appears',
+      () => {
         const quietState = {
           realtime: {
             self: { user_id: 7, hp: 100, stamina_5s_remaining_milli: 6000 },
@@ -24951,12 +22238,10 @@ async function runSelfTest() {
           exemptButNotProfit.reason,
           exemptButNotProfit.detail.movementSafety.pressureSources.join(',')
         ].join('|');
-      })(),
-      want: 'false|true|5000|safe|true|action-settlement-stalled|false|transport-recovery|true|combat-action-settlement-stalled|combat-action,target-firing|combat-action-settlement-stalled|1|combat-action,target-owned-bullet|combat-action-settlement-stalled|combat-action,recent-injury|combat-action-settlement-stalled|combat-action'
-    },
-    {
-      name: 'browserless movement-stall replay proves earlier verified exit before observed hp collapse',
-      got: (() => {
+      },
+      'false|true|5000|safe|true|action-settlement-stalled|false|transport-recovery|true|combat-action-settlement-stalled|combat-action,target-firing|combat-action-settlement-stalled|1|combat-action,target-owned-bullet|combat-action-settlement-stalled|combat-action,recent-injury|combat-action-settlement-stalled|combat-action'),
+    checkCase('browserless movement-stall replay proves earlier verified exit before observed hp collapse',
+      () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-stall-replay-'));
         try {
           fs.writeFileSync(path.join(dir, 'exits.jsonl'), JSON.stringify({
@@ -25012,12 +22297,9 @@ async function runSelfTest() {
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
-      })(),
-      want: 'true|1|2703|78|combat-action-settlement-stalled'
-    },
-    {
-      name: 'browserless recovery-threat replay exits at 287m instead of waiting until attack range',
-      got: (() => {
+      }, 'true|1|2703|78|combat-action-settlement-stalled'),
+    checkCase('browserless recovery-threat replay exits at 287m instead of waiting until attack range',
+      () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-recovery-replay-'));
         try {
           const playerRow = distance => ['Chrome', 87, 6000, 3086, null, distance, 0, 'Active', 0, 0, 0, 0, 0];
@@ -25064,12 +22346,9 @@ async function runSelfTest() {
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
-      })(),
-      want: 'true|1|24035|14376|recovery-low-hp-active-threat-leave|31000'
-    },
-    {
-      name: 'browserless combat-pursuit replay preserves hp-advantage edge pressure and stops confirmed escape close',
-      got: (() => {
+      }, 'true|1|24035|14376|recovery-low-hp-active-threat-leave|31000'),
+    checkCase('browserless combat-pursuit replay preserves hp-advantage edge pressure and stops confirmed escape close',
+      () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-pursuit-replay-'));
         try {
           const rows = [
@@ -25183,12 +22462,9 @@ async function runSelfTest() {
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
-      })(),
-      want: 'true|1|1|2|2|0|0'
-    },
-    {
-      name: 'browserless combat disengage replay releases far close-pressure hold',
-      got: (() => {
+      }, 'true|1|1|2|2|0|0'),
+    checkCase('browserless combat disengage replay releases far close-pressure hold',
+      () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-combat-disengage-replay-'));
         try {
           const startedAt = Date.parse('2026-07-21T17:50:00.000Z');
@@ -25232,12 +22508,9 @@ async function runSelfTest() {
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
-      })(),
-      want: 'true|2|20828|2|0|1000|1000'
-    },
-    {
-      name: 'browserless afk finish replay keeps near damaged target before distant high drop',
-      got: (() => {
+      }, 'true|2|20828|2|0|1000|1000'),
+    checkCase('browserless afk finish replay keeps near damaged target before distant high drop',
+      () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-afk-finish-replay-'));
         try {
           const rows = [
@@ -25267,12 +22540,9 @@ async function runSelfTest() {
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
-      })(),
-      want: 'true|1|1|32407|afk-finish-commitment'
-    },
-    {
-      name: 'browserless close-pressure replay rejects a legacy statistical fire-suppression fixture',
-      got: (() => {
+      }, 'true|1|1|32407|afk-finish-commitment'),
+    checkCase('browserless close-pressure replay rejects a legacy statistical fire-suppression fixture',
+      () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-close-pressure-replay-'));
         try {
           const startedAt = Date.parse('2026-07-20T00:00:00.000Z');
@@ -25334,12 +22604,9 @@ async function runSelfTest() {
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
-      })(),
-      want: 'false|60000|5000|1|0|true|true|true|true|true|500'
-    },
-    {
-      name: 'browserless economic stop-loss replay cuts long no-damage chase and preserves short control',
-      got: (() => {
+      }, 'false|60000|5000|1|0|true|true|true|true|true|500'),
+    checkCase('browserless economic stop-loss replay cuts long no-damage chase and preserves short control',
+      () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-economic-stop-replay-'));
         try {
           const startedAt = Date.parse('2026-07-21T00:00:00.000Z');
@@ -25402,12 +22669,9 @@ async function runSelfTest() {
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
-      })(),
-      want: 'true|120000|true|true|true|true'
-    },
-    {
-      name: 'browserless action adapter repeats velocity through decision gap',
-      got: (() => {
+      }, 'true|120000|true|true|true|true'),
+    checkCase('browserless action adapter repeats velocity through decision gap',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -25466,12 +22730,9 @@ async function runSelfTest() {
           state.velocityRepeatUntilMs - 1000,
           state.lastVelocityRepeatError || 'none'
         ].join('|');
-      })(),
-      want: 'velocity|1|0|vel 1 0|42|41|2050|none'
-    },
-    {
-      name: 'browserless velocity telemetry splits frame decision and send stages',
-      got: (() => {
+      }, 'velocity|1|0|vel 1 0|42|41|2050|none'),
+    checkCase('browserless velocity telemetry splits frame decision and send stages',
+      () => {
         let t = 1020;
         let request = null;
         const adapter = createBrowserlessActionAdapter({
@@ -25498,12 +22759,9 @@ async function runSelfTest() {
           action.command.directionGeneration,
           action.command.movementTelemetry.pendingDepthAtSend
         ].join('|');
-      })(),
-      want: '12|8|20|realtime-control|7|2'
-    },
-    {
-      name: 'browserless stale planner velocity cannot override newer realtime Dodge ownership',
-      got: (() => {
+      }, '12|8|20|realtime-control|7|2'),
+    checkCase('browserless stale planner velocity cannot override newer realtime Dodge ownership',
+      () => {
         let t = 1000;
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
@@ -25533,12 +22791,9 @@ async function runSelfTest() {
           state.velocityOwnership.observedTick,
           publicationState.velocityOwnershipSuppressedCount
         ].join('|');
-      })(),
-      want: 'vel 1 0|true|velocity-ownership-superseded|realtime-control|20|1'
-    },
-    {
-      name: 'browserless same-direction safety refresh keeps ownership without a new generation',
-      got: (() => {
+      }, 'vel 1 0|true|velocity-ownership-superseded|realtime-control|20|1'),
+    checkCase('browserless same-direction safety refresh keeps ownership without a new generation',
+      () => {
         let t = 1000;
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
@@ -25585,12 +22840,9 @@ async function runSelfTest() {
           stale.movement.reason,
           state.velocityDirectionGeneration
         ].join('|');
-      })(),
-      want: 'vel 1 0|1|1|leave-pending|true|21|velocity-ownership-superseded|1'
-    },
-    {
-      name: 'browserless repeat reuses generation and direction switch cancels old owner',
-      got: (() => {
+      }, 'vel 1 0|1|1|leave-pending|true|21|velocity-ownership-superseded|1'),
+    checkCase('browserless repeat reuses generation and direction switch cancels old owner',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -25637,12 +22889,9 @@ async function runSelfTest() {
           state.velocityRepeatOwnerCommandId,
           publicationState.velocityLogicalRefreshCount
         ].join('|');
-      })(),
-      want: 'vel 1 0,vel -1 0|1|1|unchanged-direction-repeat-owned|2|true|2|1'
-    },
-    {
-      name: 'browserless velocity repeat suppresses delayed and backpressured stale sends',
-      got: (() => {
+      }, 'vel 1 0,vel -1 0|1|1|unchanged-direction-repeat-owned|2|true|2|1'),
+    checkCase('browserless velocity repeat suppresses delayed and backpressured stale sends',
+      () => {
         let t = 1000;
         let bufferedAmount = 0;
         const commands = [];
@@ -25694,12 +22943,9 @@ async function runSelfTest() {
           state.lastTransportBufferedAmount,
           state.transportHighWaterBytes
         ].join('|');
-      })(),
-      want: 'vel 1 0,vel 1 0|1|2|0|0|4096'
-    },
-    {
-      name: 'browserless repeated stop reuses the active redundant-stop burst',
-      got: (() => {
+      }, 'vel 1 0,vel 1 0|1|2|0|0|4096'),
+    checkCase('browserless repeated stop reuses the active redundant-stop burst',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -25743,12 +22989,9 @@ async function runSelfTest() {
           timers.length,
           rearmed.repeat.ownerReused === true
         ].join('|');
-      })(),
-      want: 'true|false||vel 0 0,vel 0 0,vel 0 0,vel 0 0,vel 0 0,vel 0 0|3|1|false'
-    },
-    {
-      name: 'browserless action adapter uses tighter dead zone for coins',
-      got: (() => {
+      }, 'true|false||vel 0 0,vel 0 0,vel 0 0,vel 0 0,vel 0 0,vel 0 0|3|1|false'),
+    checkCase('browserless action adapter uses tighter dead zone for coins',
+      () => {
         const coinVector = movementVectorToTarget(
           { x: 21108, y: 39065 },
           { type: 'coin', x: 20727, y: 38406 },
@@ -25767,12 +23010,9 @@ async function runSelfTest() {
           genericVector.reason,
           genericVector.distance
         ].join('|');
-      })(),
-      want: 'true|move-to-target|761|false|target-reached|761'
-    },
-    {
-      name: 'browserless action adapter uses shared coin pickup pulse',
-      got: (() => {
+      }, 'true|move-to-target|761|false|target-reached|761'),
+    checkCase('browserless action adapter uses shared coin pickup pulse',
+      () => {
         const commands = [];
         const timers = [];
         const adapter = createBrowserlessActionAdapter({
@@ -25815,12 +23055,9 @@ async function runSelfTest() {
           beforePulse,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'true|1|micro|60|velocity|micro|60|60|vel 1 0|vel 1 0,vel 0 0'
-    },
-    {
-      name: 'browserless close coin waits for position feedback without velocity repeats',
-      got: (() => {
+      }, 'true|1|micro|60|velocity|micro|60|60|vel 1 0|vel 1 0,vel 0 0'),
+    checkCase('browserless close coin waits for position feedback without velocity repeats',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -25864,12 +23101,9 @@ async function runSelfTest() {
           state.coinFeedbackAckCount,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'true|1|0|feedback-wait|coin-position-feedback-wait|velocity|0|1|1|vel 1 0,vel 1 0'
-    },
-    {
-      name: 'browserless close coin uses trusted movement P90 for an earlier same-direction retry',
-      got: (() => {
+      }, 'true|1|0|feedback-wait|coin-position-feedback-wait|velocity|0|1|1|vel 1 0,vel 1 0'),
+    checkCase('browserless close coin uses trusted movement P90 for an earlier same-direction retry',
+      () => {
         let t = 1000;
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
@@ -25911,12 +23145,9 @@ async function runSelfTest() {
           retry.command?.dy,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'adaptive-healthy|325|trusted-movement-p90|velocity|1|0|vel 1 0,vel 1 0'
-    },
-    {
-      name: 'browserless close coin retains conservative feedback wait during inferred frame loss',
-      got: (() => {
+      }, 'adaptive-healthy|325|trusted-movement-p90|velocity|1|0|vel 1 0,vel 1 0'),
+    checkCase('browserless close coin retains conservative feedback wait during inferred frame loss',
+      () => {
         let t = 1000;
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
@@ -25957,12 +23188,9 @@ async function runSelfTest() {
           waiting.reason,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'conservative|2000|frame-loss-rate-high|feedback-wait|coin-position-feedback-wait|vel 1 0'
-    },
-    {
-      name: 'browserless healthy close coin continuation waits for stop feedback and keeps the planner lease',
-      got: (() => {
+      }, 'conservative|2000|frame-loss-rate-high|feedback-wait|coin-position-feedback-wait|vel 1 0'),
+    checkCase('browserless healthy close coin continuation waits for stop feedback and keeps the planner lease',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -26034,12 +23262,9 @@ async function runSelfTest() {
           adapterState.nearCoinContinuationLastCancelReason,
           commands.join(',')
         ].join('|');
-      })(),
-      want: '1|true|2|true|true|true|planner-lease-expired|vel 1 0,vel 0 0,vel 1 0'
-    },
-    {
-      name: 'browserless close coin continuation uses a fresh snapshot coin when realtime frames omit coin arrays',
-      got: (() => {
+      }, '1|true|2|true|true|true|planner-lease-expired|vel 1 0,vel 0 0,vel 1 0'),
+    checkCase('browserless close coin continuation uses a fresh snapshot coin when realtime frames omit coin arrays',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -26123,12 +23348,9 @@ async function runSelfTest() {
           adapterState.nearCoinContinuationLastCancelReason,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'true|2|true|true|target-not-realtime-visible|vel 1 0,vel 0 0,vel 1 0'
-    },
-    {
-      name: 'browserless close coin continuation never emits a speculative reversal',
-      got: (() => {
+      }, 'true|2|true|true|target-not-realtime-visible|vel 1 0,vel 0 0,vel 1 0'),
+    checkCase('browserless close coin continuation never emits a speculative reversal',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -26191,12 +23413,9 @@ async function runSelfTest() {
           adapterState.nearCoinContinuationLastCancelReason,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'true|true|locked-direction-reversal|vel 1 0,vel 0 0'
-    },
-    {
-      name: 'browserless close coin continuation allows one bounded jitter correction',
-      got: (() => {
+      }, 'true|true|locked-direction-reversal|vel 1 0,vel 0 0'),
+    checkCase('browserless close coin continuation allows one bounded jitter correction',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -26258,12 +23477,9 @@ async function runSelfTest() {
           adapterState.nearCoinContinuationLastCancelReason,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'true|1|true||vel 1 0,vel 0 0,vel -1 0'
-    },
-    {
-      name: 'browserless close coin continuation clears when realtime visibility or transport health degrades',
-      got: (() => {
+      }, 'true|1|true||vel 1 0,vel 0 0,vel -1 0'),
+    checkCase('browserless close coin continuation clears when realtime visibility or transport health degrades',
+      () => {
         let t = 1000;
         let degraded = false;
         const commands = [];
@@ -26352,12 +23568,9 @@ async function runSelfTest() {
           adapterState.nearCoinContinuationLastCancelReason,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'true|transport-or-timing-degraded|true|true|target-not-realtime-visible|vel 1 0,vel 0 0,vel 1 0,vel 0 0'
-    },
-    {
-      name: 'browserless distant targets follow the long axis without short-axis oscillation',
-      got: (() => {
+      }, 'true|transport-or-timing-degraded|true|true|target-not-realtime-visible|vel 1 0,vel 0 0,vel 1 0,vel 0 0'),
+    checkCase('browserless distant targets follow the long axis without short-axis oscillation',
+      () => {
         const align = movementVectorToTarget(
           { x: 0, y: 0 },
           { type: 'enemy', x: 500, y: 15000 },
@@ -26378,24 +23591,18 @@ async function runSelfTest() {
           follow.reason,
           follow.routeMode
         ].join('|');
-      })(),
-      want: '0|1|follow-target-x-axis|lane-follow-x|0|1|follow-target-x-axis|lane-follow-x'
-    },
-    {
-      name: 'browserless afk pursuit keeps advancing the long axis across short-axis overshoot',
-      got: (() => {
+      }, '0|1|follow-target-x-axis|lane-follow-x|0|1|follow-target-x-axis|lane-follow-x'),
+    checkCase('browserless afk pursuit keeps advancing the long axis across short-axis overshoot',
+      () => {
         const samples = [66318, 66768, 67818, 67368].map(y => movementVectorToTarget(
           { x: -351, y },
           { type: 'enemy', x: -24238, y: 67063 },
           {}
         ));
         return samples.map(item => [item.dx, item.dy, item.routeMode].join(':')).join('|');
-      })(),
-      want: '-1:0:lane-follow-y|-1:0:lane-follow-y|-1:0:lane-follow-y|-1:0:lane-follow-y'
-    },
-    {
-      name: 'browserless action adapter stops for combat and reached targets',
-      got: (() => {
+      }, '-1:0:lane-follow-y|-1:0:lane-follow-y|-1:0:lane-follow-y|-1:0:lane-follow-y'),
+    checkCase('browserless action adapter stops for combat and reached targets',
+      () => {
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
           now: () => 1000 + commands.length * 600,
@@ -26425,12 +23632,9 @@ async function runSelfTest() {
           reached.reason,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'unsupported-action|unsupported-action|stop|target-reached|vel 0 0,vel 0 0'
-    },
-    {
-      name: 'browserless compact enemy opportunity target keeps navigation continuity',
-      got: (() => {
+      }, 'unsupported-action|unsupported-action|stop|target-reached|vel 0 0,vel 0 0'),
+    checkCase('browserless compact enemy opportunity target keeps navigation continuity',
+      () => {
         const compact = {
           type: 'enemy',
           id: '31361',
@@ -26473,12 +23677,9 @@ async function runSelfTest() {
           commands[0]?.dx,
           commands[0]?.dy
         ].join('|');
-      })(),
-      want: 'enemy|31361|1200|-300|last-realtime-position|true|velocity|missing-realtime-enemy-hold|1|0'
-    },
-    {
-      name: 'browserless action adapter maps wait leave and post-attack control actions explicitly',
-      got: (() => {
+      }, 'enemy|31361|1200|-300|last-realtime-position|true|velocity|missing-realtime-enemy-hold|1|0'),
+    checkCase('browserless action adapter maps wait leave and post-attack control actions explicitly',
+      () => {
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
           now: () => 1000 + commands.length * 600,
@@ -26554,12 +23755,10 @@ async function runSelfTest() {
           unsupported.unsupportedAction.reason,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'wait|no-profitable-candidate|action-adapter-stop|post-attack-drop-wait|post-attack-drop-wait-position|post-attack-drop-wait|missing-position|leave|safety-controller|true|unsupported-action|dance|unknown-action|vel 0 0,vel 1 0,vel 0 0,vel 0 0,vel 0 0'
-    },
-    {
-      name: 'browserless action adapter executes flee and return-block scan velocity',
-      got: (() => {
+      },
+      'wait|no-profitable-candidate|action-adapter-stop|post-attack-drop-wait|post-attack-drop-wait-position|post-attack-drop-wait|missing-position|leave|safety-controller|true|unsupported-action|dance|unknown-action|vel 0 0,vel 1 0,vel 0 0,vel 0 0,vel 0 0'),
+    checkCase('browserless action adapter executes flee and return-block scan velocity',
+      () => {
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
           now: () => 1000 + commands.length * 600,
@@ -26589,12 +23788,9 @@ async function runSelfTest() {
           scan.reason,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'flee|active-threat-return-block|return-block-scan|return-block-lateral-scan|vel -1 0,vel 0 1'
-    },
-    {
-      name: 'browserless action adapter executes stale coin patrol velocity',
-      got: (() => {
+      }, 'flee|active-threat-return-block|return-block-scan|return-block-lateral-scan|vel -1 0,vel 0 1'),
+    checkCase('browserless action adapter executes stale coin patrol velocity',
+      () => {
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
           now: () => 1000 + commands.length * 600,
@@ -26627,12 +23823,9 @@ async function runSelfTest() {
           action.ignoredCoin.failureCount,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'patrol|ignore-stale-coin-no-progress|-1|0|id:coin|1|vel -1 0'
-    },
-    {
-      name: 'browserless action adapter attacks visible AFK profit target',
-      got: (() => {
+      }, 'patrol|ignore-stale-coin-no-progress|-1|0|id:coin|1|vel -1 0'),
+    checkCase('browserless action adapter attacks visible AFK profit target',
+      () => {
         const commands = [];
         const self = {
           entity_id: 1,
@@ -26683,12 +23876,9 @@ async function runSelfTest() {
           state.velocitySentCount,
           state.shootSentCount
         ].join('|');
-      })(),
-      want: 'profit-attack|velocity|shoot|vel 0 0,shoot 1000 0 0 0|1|1'
-    },
-    {
-      name: 'browserless AFK fire uses the shared ten-frame slot and a late ACK does not gate the next shot',
-      got: (() => {
+      }, 'profit-attack|velocity|shoot|vel 0 0,shoot 1000 0 0 0|1|1'),
+    checkCase('browserless AFK fire uses the shared ten-frame slot and a late ACK does not gate the next shot',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -26755,12 +23945,10 @@ async function runSelfTest() {
           state.shootRepeatSentCount,
           commands.join(',')
         ].join('|');
-      })(),
-      want: '500|2|none|500|2|shoot-frame:frame-slot-already-consumed|3|2|vel 0 0,shoot 1000 0 0 0,shoot 1000 0 0 0,shoot 1024 0 0 0'
-    },
-    {
-      name: 'browserless action adapter keeps AFK fire moving while a late ACK is pending',
-      got: (() => {
+      },
+      '500|2|none|500|2|shoot-frame:frame-slot-already-consumed|3|2|vel 0 0,shoot 1000 0 0 0,shoot 1000 0 0 0,shoot 1024 0 0 0'),
+    checkCase('browserless action adapter keeps AFK fire moving while a late ACK is pending',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -26844,12 +24032,10 @@ async function runSelfTest() {
           state.shootRepeatOutstandingCommandId,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'profit-attack|true|shoot-frame:frame-slot-already-consumed|1|3|2|3|2|5|vel 0 0,shoot 1000 0 0 0,shoot 1024 0 0 0,vel 0 0,shoot 1100 100 100 50'
-    },
-    {
-      name: 'browserless AFK shooting continues after a missing ACK with a distinct retry aim',
-      got: (() => {
+      },
+      'profit-attack|true|shoot-frame:frame-slot-already-consumed|1|3|2|3|2|5|vel 0 0,shoot 1000 0 0 0,shoot 1024 0 0 0,vel 0 0,shoot 1100 100 100 50'),
+    checkCase('browserless AFK shooting continues after a missing ACK with a distinct retry aim',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -26922,12 +24108,9 @@ async function runSelfTest() {
           state.lastShootCommand.targetY,
           commands.filter(command => command.startsWith('shoot ')).join(',')
         ].join('|');
-      })(),
-      want: 'false|dispatch|false|24|2|2|1024|0|shoot 1000 0 0 0,shoot 1024 0 0 0'
-    },
-    {
-      name: 'browserless AFK fire ignores a partial pending ACK record for marker selection',
-      got: (() => {
+      }, 'false|dispatch|false|24|2|2|1024|0|shoot 1000 0 0 0,shoot 1024 0 0 0'),
+    checkCase('browserless AFK fire ignores a partial pending ACK record for marker selection',
+      () => {
         const commands = [];
         const target = realtimePassiveAfk({ type: 'enemy', userId: 8, user_id: 8, x: 1000, y: 0, active: false });
         const adapter = createBrowserlessActionAdapter({
@@ -26962,12 +24145,9 @@ async function runSelfTest() {
           commands.filter(command => command.startsWith('shoot ')).length,
           commands.filter(command => command.startsWith('shoot ')).join(',')
         ].join('|');
-      })(),
-      want: 'false|dispatch|0|1|shoot 1000 0 0 0'
-    },
-    {
-      name: 'browserless AFK attack defers the actually unpayable shot and keeps movement',
-      got: (() => {
+      }, 'false|dispatch|0|1|shoot 1000 0 0 0'),
+    checkCase('browserless AFK attack defers the actually unpayable shot and keeps movement',
+      () => {
         const commands = [];
         const target = realtimePassiveAfk({ type: 'enemy', userId: 8, user_id: 8, x: 1000, y: 0, active: false });
         const adapter = createBrowserlessActionAdapter({
@@ -27005,12 +24185,9 @@ async function runSelfTest() {
           action.shoot.staminaPlan.shotCostMs,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'true|true|0|500|actual-shot-only|500|vel 0 0'
-    },
-    {
-      name: 'browserless AFK attack ignores future approach movement cost',
-      got: (() => {
+      }, 'true|true|0|500|actual-shot-only|500|vel 0 0'),
+    checkCase('browserless AFK attack ignores future approach movement cost',
+      () => {
         const target = realtimePassiveAfk({ type: 'enemy', userId: 8, user_id: 8, x: 4900, y: 0, active: false });
         const makeAdapter = () => {
           const commands = [];
@@ -27062,12 +24239,9 @@ async function runSelfTest() {
           ready.commands.join(','),
           blocked.commands.join(',')
         ].join('|');
-      })(),
-      want: 'true|3900|500|||500|vel 1 0,shoot 4900 0 0 0|vel 1 0,shoot 4900 0 0 0'
-    },
-    {
-      name: 'browserless AFK attack ignores retired rolling approach reserve',
-      got: (() => {
+      }, 'true|3900|500|||500|vel 1 0,shoot 4900 0 0 0|vel 1 0,shoot 4900 0 0 0'),
+    checkCase('browserless AFK attack ignores retired rolling approach reserve',
+      () => {
         const target = realtimePassiveAfk({ type: 'enemy', userId: 8, user_id: 8, x: 12801, y: 0, active: false });
         const makeAdapter = () => {
           const commands = [];
@@ -27115,12 +24289,9 @@ async function runSelfTest() {
           ready.commands.join(','),
           blocked.commands.join(',')
         ].join('|');
-      })(),
-      want: 'true|false|5568|500|||||500|vel 1 0,shoot 12801 0 0 0|vel 1 0,shoot 12801 0 0 0'
-    },
-    {
-      name: 'browserless shoot repeat pauses at websocket high water and resumes without catch-up burst',
-      got: (() => {
+      }, 'true|false|5568|500|||||500|vel 1 0,shoot 12801 0 0 0|vel 1 0,shoot 12801 0 0 0'),
+    checkCase('browserless shoot repeat pauses at websocket high water and resumes without catch-up burst',
+      () => {
         let t = 1000;
         let bufferedAmount = 0;
         const commands = [];
@@ -27195,12 +24366,9 @@ async function runSelfTest() {
           state.shootSentCount,
           state.lastTransportBufferedAmount
         ].join('|');
-      })(),
-      want: 'vel 0 0,shoot 1000 0 0 0,shoot 1000 0 0 0,shoot 1024 0 0 0|1|2|3|0'
-    },
-    {
-      name: 'browserless action adapter keeps AFK repeat cadence across a decision boundary',
-      got: (() => {
+      }, 'vel 0 0,shoot 1000 0 0 0,shoot 1000 0 0 0,shoot 1024 0 0 0|1|2|3|0'),
+    checkCase('browserless action adapter keeps AFK repeat cadence across a decision boundary',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -27275,12 +24443,9 @@ async function runSelfTest() {
           state.shootRepeatStamina5s,
           commands[commands.length - 1]
         ].join('|');
-      })(),
-      want: 'profit-attack||repeat|3|1|5|none|10000|shoot 1000 0 0 0'
-    },
-    {
-      name: 'browserless action adapter cancels AFK shot repeat when target turns active',
-      got: (() => {
+      }, 'profit-attack||repeat|3|1|5|none|10000|shoot 1000 0 0 0'),
+    checkCase('browserless action adapter cancels AFK shot repeat when target turns active',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -27344,12 +24509,9 @@ async function runSelfTest() {
           state.lastShootRepeatError || 'none',
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'profit-attack|1|0|2|0|shoot-repeat-target-active|vel 0 0,shoot 1000 0 0 0'
-    },
-    {
-      name: 'browserless action adapter cancels AFK shot repeat when invulnerability appears',
-      got: (() => {
+      }, 'profit-attack|1|0|2|0|shoot-repeat-target-active|vel 0 0,shoot 1000 0 0 0'),
+    checkCase('browserless action adapter cancels AFK shot repeat when invulnerability appears',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -27407,27 +24569,13 @@ async function runSelfTest() {
           state.lastShootRepeatError || 'none',
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'profit-attack|1|0|2|0|none|vel 0 0,shoot 1000 0 0 0'
-    },
-    {
-      name: 'browserless opportunistic shot attaches to coin action',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 70,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
-            entities: [
+      }, 'profit-attack|1|0|2|0|none|vel 0 0,shoot 1000 0 0 0'),
+    checkCase('browserless opportunistic shot attaches to coin action',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(70, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 }, [
               { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
               fullStamina5s({ entity_id: 2, user_id: 8, name: 'afk-shot', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 })
-            ],
-            bullets: [],
-            coinDrops: [{ drop_id: 'coin-a', amount: 1, x: 5000, y: 0 }]
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ], 100, [{ drop_id: 'coin-a', amount: 1, x: 5000, y: 0 }])), {}, {
           nowMs: 1500,
           controlMode: 'profit-live',
           includeAfkProfitTargets: false,
@@ -27462,15 +24610,10 @@ async function runSelfTest() {
           state.shootSentCount,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'coin|8|velocity|shoot|8|1|vel 1 0,shoot 1000 0 0 0'
-    },
-    {
-      name: 'browserless nearby AFK priority avoids attaching an inferior opportunistic shot',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
+      }, 'coin|8|velocity|shoot|8|1|vel 1 0,shoot 1000 0 0 0'),
+    checkCase('browserless nearby AFK priority avoids attaching an inferior opportunistic shot',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState({
             tick: 70,
             frameAgeMs: 100,
             self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -27481,9 +24624,7 @@ async function runSelfTest() {
             ],
             bullets: [],
             coinDrops: [{ drop_id: 'coin-300', amount: 10, x: 25561, y: 41046 }]
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+          }), {}, {
           nowMs: 1500,
           controlMode: 'profit-live',
           opportunityAfkCombatMovementStaminaPerShotMs: 0,
@@ -27502,27 +24643,13 @@ async function runSelfTest() {
           Math.round(Number(drop10?.score || 0)),
           Number(drop10?.score || 0) > Number(drop5?.score || 0)
         ].join('|');
-      })(),
-      want: 'attack|12576|false|124084|157533|220238|true'
-    },
-    {
-      name: 'browserless opportunistic shot wait shoots without movement profit',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 70,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
-            entities: [
+      }, 'attack|12576|false|124084|157533|220238|true'),
+    checkCase('browserless opportunistic shot wait shoots without movement profit',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(70, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 }, [
               { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
               fullStamina5s({ entity_id: 2, user_id: 8, name: 'afk-shot', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 })
-            ],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ], 100)), {}, {
           nowMs: 1500,
           controlMode: 'profit-live',
           includeAfkProfitTargets: false
@@ -27552,12 +24679,9 @@ async function runSelfTest() {
           action.shoot.command.type,
           commands.join(',')
         ].join('|');
-      })(),
-      want: 'opportunistic-shot|opportunistic-afk-drop-shot|opportunistic-shot|shoot|shoot 1000 0 0 0,vel 0 0'
-    },
-    {
-      name: 'browserless opportunistic shot hold repeats on cadence without ACK gating',
-      got: (() => {
+      }, 'opportunistic-shot|opportunistic-afk-drop-shot|opportunistic-shot|shoot|shoot 1000 0 0 0,vel 0 0'),
+    checkCase('browserless opportunistic shot hold repeats on cadence without ACK gating',
+      () => {
         let t = 1000;
         const commands = [];
         const timers = [];
@@ -27628,27 +24752,13 @@ async function runSelfTest() {
           commands[0],
           commands[commands.length - 1]
         ].join('|');
-      })(),
-      want: 'opportunistic-shot|2|1|3|500|cadence-repeat|shoot 1000 0 0 0|shoot 1000 0 0 0'
-    },
-    {
-      name: 'browserless opportunistic shot is suppressed during recovery',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 70,
-            frameAgeMs: 100,
-            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 70, max_hp: 100, stamina_5s_remaining_milli: 10000 },
-            entities: [
+      }, 'opportunistic-shot|2|1|3|500|cadence-repeat|shoot 1000 0 0 0|shoot 1000 0 0 0'),
+    checkCase('browserless opportunistic shot is suppressed during recovery',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(70, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 70, max_hp: 100, stamina_5s_remaining_milli: 10000 }, [
               { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 70, max_hp: 100, stamina_5s_remaining_milli: 10000 },
               fullStamina5s({ entity_id: 2, user_id: 8, name: 'afk-shot', x: 1000, y: 0, hp: 80, current_join_mode: 'Passive', drop: 20 })
-            ],
-            bullets: [],
-            coinDrops: [{ drop_id: 'coin-a', amount: 1, x: 5000, y: 0 }]
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ], 100, [{ drop_id: 'coin-a', amount: 1, x: 5000, y: 0 }])), {}, {
           nowMs: 1500,
           controlMode: 'profit-live',
           includeAfkProfitTargets: false,
@@ -27659,12 +24769,9 @@ async function runSelfTest() {
           decision.reason,
           Boolean(decision.action.opportunisticShot)
         ].join('|');
-      })(),
-      want: 'recover|wait-for-full-stamina-and-hp|false'
-    },
-    {
-      name: 'browserless action adapter sends guarded combat movement shoot and records ack',
-      got: (() => {
+      }, 'recover|wait-for-full-stamina-and-hp|false'),
+    checkCase('browserless action adapter sends guarded combat movement shoot and records ack',
+      () => {
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
           now: () => 1000 + commands.length * 200,
@@ -27735,12 +24842,9 @@ async function runSelfTest() {
           state.shootSentCount,
           state.lastShootAck.bullet_id
         ].join('|');
-      })(),
-      want: 'combat-live|velocity|shoot|vel 1 0,shoot 1000 0 0 0|2|1|1|44'
-    },
-    {
-      name: 'browserless action adapter preserves internal and external shoot request callback contracts',
-      got: (() => {
+      }, 'combat-live|velocity|shoot|vel 1 0,shoot 1000 0 0 0|2|1|1|44'),
+    checkCase('browserless action adapter preserves internal and external shoot request callback contracts',
+      () => {
         const stateSnapshot = {
           realtime: { self: { x: 0, y: 0 }, tick: 10 }
         };
@@ -27845,12 +24949,9 @@ async function runSelfTest() {
           externalAction.shoot.command.type,
           externalAction.shoot.command.targetX
         ].join('|');
-      })(),
-      want: 'true|true|8|true|true|north|true|120|legacy-fixed|false|false|false|9999|shoot|1000'
-    },
-    {
-      name: 'browserless state store preserves external callback isolation while internal action callbacks reuse entries',
-      got: (() => {
+      }, 'true|true|8|true|true|north|true|120|legacy-fixed|false|false|false|9999|shoot|1000'),
+    checkCase('browserless state store preserves external callback isolation while internal action callbacks reuse entries',
+      () => {
         const store = createBrowserlessStateStore({ userId: 7, now: () => 1000 });
         let externalListenerEntry = null;
         store.setShootExecutionListener(entry => {
@@ -27901,12 +25002,9 @@ async function runSelfTest() {
           velocityInternal.commandId,
           movement.find(command => command.commandId === 10)?.reason || ''
         ].join('|');
-      })(),
-      want: 'false|skipped|true|internal-1|9|'
-    },
-    {
-      name: 'browserless active combat keeps normal multi-pending cadence without AFK ACK pacing',
-      got: (() => {
+      }, 'false|skipped|true|internal-1|9|'),
+    checkCase('browserless active combat keeps normal multi-pending cadence without AFK ACK pacing',
+      () => {
         let t = 1000;
         const commands = [];
         const adapter = createBrowserlessActionAdapter({
@@ -27955,12 +25053,9 @@ async function runSelfTest() {
           state.shootRepeatSentCount,
           commands.filter(command => command.startsWith('shoot ')).length
         ].join('|');
-      })(),
-      want: 'true|6|3|3|0|6'
-    },
-    {
-      name: 'browserless leave pending cover avoids a trajectory that only hits the old movement direction',
-      got: (() => {
+      }, 'true|6|3|3|0|6'),
+    checkCase('browserless leave pending cover avoids a trajectory that only hits the old movement direction',
+      () => {
         const built = buildLeavePendingCover({
           realtime: {
             tick: 0,
@@ -27996,12 +25091,9 @@ async function runSelfTest() {
           `${built.cover.dx},${built.cover.dy}`,
           built.cover.changed
         ].join('|');
-      })(),
-      want: '1|1|0|-1,0|true'
-    },
-    {
-      name: 'browserless initial leave cover reuses the trigger frame dodge before recomputing later frames',
-      got: (() => {
+      }, '1|1|0|-1,0|true'),
+    checkCase('browserless initial leave cover reuses the trigger frame dodge before recomputing later frames',
+      () => {
         const built = buildLeavePendingCover({
           realtime: {
             tick: 50,
@@ -28035,33 +25127,22 @@ async function runSelfTest() {
           built.cover.directHits,
           built.cover.tick
         ].join('|');
-      })(),
-      want: '0,1|current-frame-dodge|0|50'
-    },
-    {
-      name: 'browserless combat control runs next tick and skips stale ticks after an overrun',
-      got: [
+      }, '0,1|current-frame-dodge|0|50'),
+    checkCase('browserless combat control runs next tick and skips stale ticks after an overrun',
+      () => [
         nextCombatControlTickCore(100, 33, { tickMs: 50, intervalMs: 50 }),
         nextCombatControlTickCore(100, 50, { tickMs: 50, intervalMs: 50 }),
         nextCombatControlTickCore(100, 80, { tickMs: 50, intervalMs: 50 }),
         nextCombatControlTickCore(100, 120, { tickMs: 50, intervalMs: 50 }),
         nextCombatControlTickCore(100, 10, { tickMs: 50, intervalMs: 160 }),
         nextCombatControlTickCore(null, 10, { tickMs: 50, intervalMs: 50 })
-      ].join('|'),
-      want: '101|101|102|103|104|'
-    },
-    {
-      name: 'browserless canary clears pre-open transport errors and ignores stale generations after open',
-      got: () => (async () => {
+      ].join('|'), '101|101|102|103|104|'),
+    deferredCase('browserless canary clears pre-open transport errors and ignores stale generations after open',
+      async () => {
         let t = Date.UTC(2026, 6, 19, 6, 0, 0);
         let wsOptions = null;
         let sentFrame = false;
-        const frame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 100,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 }],
-          bullets: []
-        });
+        const frame = encodeGrzFrameForTest(testPos(100, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 }]));
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
           userId: 7,
@@ -28102,12 +25183,9 @@ async function runSelfTest() {
           result.stats.tick.last,
           result.ok
         ].join('|');
-      })(),
-      want: '||1|100|true'
-    },
-    {
-      name: 'browserless leave pending cover moves away from an overlapping locked threat without bullets',
-      got: (() => {
+      }, '||1|100|true'),
+    checkCase('browserless leave pending cover moves away from an overlapping locked threat without bullets',
+      () => {
         const built = buildLeavePendingCover({
           realtime: {
             tick: 10,
@@ -28127,26 +25205,18 @@ async function runSelfTest() {
           built.cover.targetLocked,
           built.cover.incomingBulletCount
         ].join('|');
-      })(),
-      want: '1,0|leave-pending-overlap-escape|true|0'
-    },
-    {
-      name: 'browserless low-hp secondary starts leave pending immediately',
-      got: () => (async () => {
+      }, '1,0|leave-pending-overlap-escape|true|0'),
+    deferredCase('browserless low-hp secondary starts leave pending immediately',
+      async () => {
         let t = Date.UTC(2026, 6, 16, 0, 23, 0);
         let wsOptions = null;
         let resolveLeave = null;
         let sleepStep = 0;
         const commands = [];
-        const makeFrame = (tick, hp, bullet) => encodeGrzFrameForTest({
-          type: 'pos',
-          tick,
-          entities: [
+        const makeFrame = (tick, hp, bullet) => encodeGrzFrameForTest(testPos(tick, [
             { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, vx: 0, vy: 0, hp, max_hp: 100, stamina_5s_remaining_milli: 10000 },
             { entity_id: 2, user_id: 8, name: 'ambusher', x: 20000, y: 0, vx: 0, vy: 0, hp: 100, current_join_mode: 'Active', firing: true, drop: 20 }
-          ],
-          bullets: [bullet]
-        });
+          ], [bullet]));
         const frames = [
           makeFrame(62, 100, { bullet_id: 101, owner_user_id: 8, start_x: 5000, start_y: 0, target_x: 0, target_y: 0, created_tick: 61, expire_tick: 91, speed_per_tick: 500 }),
           makeFrame(63, 50, { bullet_id: 102, owner_user_id: 8, start_x: 0, start_y: 5000, target_x: 0, target_y: 0, created_tick: 62, expire_tick: 92, speed_per_tick: 500 }),
@@ -28204,12 +25274,9 @@ async function runSelfTest() {
           result.decisions.realtimeControlCount,
           result.hotPath.tasks['ws-message'].maxMs < 50
         ].join('|');
-      })(),
-      want: 'combat-low-hp-secondary-leave|true|true|false|false|true|true|0|true|true|2|true'
-    },
-    {
-      name: 'browserless read-only canary runs snapshot ws frames and verified leave',
-      got: () => (async () => {
+      }, 'combat-low-hp-secondary-leave|true|true|false|false|true|true|0|true|true|2|true'),
+    deferredCase('browserless read-only canary runs snapshot ws frames and verified leave',
+      async () => {
         let t = Date.UTC(2026, 6, 8, 1, 0, 0);
         let commandCount = 0;
         let frameGapClearCount = 0;
@@ -28221,20 +25288,8 @@ async function runSelfTest() {
           frameGapClearCount += 1;
           clearFrameGapSoftStop();
         };
-        const posFrame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 10,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }],
-          bullets: []
-        });
-        const snapshotFrame = encodeGrzFrameForTest({
-          type: 'snapshot',
-          tick: 11,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 1, amount: 2, x: 150, y: 210 }],
-          messages: []
-        });
+        const posFrame = encodeGrzFrameForTest(testPos(10, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }]));
+        const snapshotFrame = encodeGrzFrameForTest(testSnapshot(11, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }], [{ drop_id: 1, amount: 2, x: 150, y: 210 }]));
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
           snapshotPath: '/snapshot',
@@ -28257,14 +25312,7 @@ async function runSelfTest() {
           onSnapshotPayload: (_payload, detail) => snapshotSources.push(detail.source),
           onLoginSuccess: event => loginSuccessEvents.push({ ...event, observedAtMs: t }),
           fetchImpl: async () => fakeResponseForTest({
-            body: {
-              type: 'snapshot',
-              tick: 9,
-              entities: [{ entity_id: 1, user_id: 7, x: 100, y: 200, hp: 90 }],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+            body: testSnapshot(9, [{ entity_id: 1, user_id: 7, x: 100, y: 200, hp: 90 }])
           }),
           openBrowserlessWs: async options => {
             t += 100;
@@ -28300,22 +25348,12 @@ async function runSelfTest() {
           loginSuccessEvents[0]?.firstSelfTick,
           loginSuccessEvents[0]?.observedAtMs < t
         ].join('|');
-      })(),
-      want: 'true|true|2|1|1|2|2|profit-candidate|true|self|2|0|prelogin-http,ws|1|1|true|7|10|true'
-    },
-    {
-      name: 'browserless no-self grace starts at ws open after slow snapshot safety',
-      got: () => (async () => {
+      }, 'true|true|2|1|1|2|2|profit-candidate|true|self|2|0|prelogin-http,ws|1|1|true|7|10|true'),
+    deferredCase('browserless no-self grace starts at ws open after slow snapshot safety',
+      async () => {
         let t = Date.UTC(2026, 6, 8, 1, 0, 0);
         let safetyTick = 18;
-        const snapshotFrame = encodeGrzFrameForTest({
-          type: 'snapshot',
-          tick: 20,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }],
-          bullets: [],
-          coin_drops: [],
-          messages: []
-        });
+        const snapshotFrame = encodeGrzFrameForTest(testSnapshot(20, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }]));
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
           snapshotPath: '/snapshot',
@@ -28338,14 +25376,7 @@ async function runSelfTest() {
             loginPointSafety: { point: { x: 100, y: 200, hp: 79, source: 'test' } }
           },
           fetchImpl: async () => fakeResponseForTest({
-            body: {
-              type: 'snapshot',
-              tick: ++safetyTick,
-              entities: [],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+            body: testSnapshot(++safetyTick, [])
           }),
           openBrowserlessWs: async options => {
             t += 100;
@@ -28370,12 +25401,9 @@ async function runSelfTest() {
           result.decisions.last.reason,
           result.leave.ok
         ].join('|');
-      })(),
-      want: 'true|||3|true|1|1|false|missing-realtime-self|true'
-    },
-    {
-      name: 'browserless canary verifies leave after ws connect timeout',
-      got: () => (async () => {
+      }, 'true|||3|true|1|1|false|missing-realtime-self|true'),
+    deferredCase('browserless canary verifies leave after ws connect timeout',
+      async () => {
         let leaveCalls = 0;
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
@@ -28393,14 +25421,7 @@ async function runSelfTest() {
             loginPointSafety: { point: { x: 100, y: 200, hp: 79, source: 'test' } }
           },
           fetchImpl: async () => fakeResponseForTest({
-            body: {
-              type: 'snapshot',
-              tick: 9,
-              entities: [{ entity_id: 1, user_id: 7, x: 100, y: 200, hp: 90 }],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+            body: testSnapshot(9, [{ entity_id: 1, user_id: 7, x: 100, y: 200, hp: 90 }])
           }),
           openBrowserlessWs: async () => {
             throw new Error('websocket connect timeout');
@@ -28420,12 +25441,9 @@ async function runSelfTest() {
           result.leave?.attempts?.[0]?.userId,
           result.safety.leaveFailure === null
         ].join('|');
-      })(),
-      want: 'false|websocket connect timeout|true|0|true|1|7|true'
-    },
-    {
-      name: 'browserless canary verifies leave after self-present ws 403',
-      got: () => (async () => {
+      }, 'false|websocket connect timeout|true|0|true|1|7|true'),
+    deferredCase('browserless canary verifies leave after self-present ws 403',
+      async () => {
         let leaveCalls = 0;
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
@@ -28443,14 +25461,7 @@ async function runSelfTest() {
             loginPointSafety: { point: { x: 0, y: 0, hp: 79, source: 'test' } }
           },
           fetchImpl: async () => fakeResponseForTest({
-            body: {
-              type: 'snapshot',
-              tick: 9,
-              entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+            body: testSnapshot(9, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }])
           }),
           openBrowserlessWs: async () => {
             const error = new Error('websocket unexpected response 403 Forbidden content-type=text/html; charset=utf-8');
@@ -28478,12 +25489,9 @@ async function runSelfTest() {
           result.connectionFailure?.type,
           result.connectionFailure?.source
         ].join('|');
-      })(),
-      want: 'false|true|true|self-present-reentry|true|true|true|1|true|cloudflare-challenge|ws-response'
-    },
-    {
-      name: 'browserless canary does not call leave for login Challenge without in-game evidence',
-      got: () => (async () => {
+      }, 'false|true|true|self-present-reentry|true|true|true|1|true|cloudflare-challenge|ws-response'),
+    deferredCase('browserless canary does not call leave for login Challenge without in-game evidence',
+      async () => {
         let leaveCalls = 0;
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
@@ -28524,20 +25532,12 @@ async function runSelfTest() {
           leaveCalls,
           result.connectionFailure?.source || ''
         ].join('|');
-      })(),
-      want: 'false|true|cloudflare-challenge|false|false|0|ws-response'
-    },
-    {
-      name: 'browserless canary opens ws when snapshot self is already present near active login point',
-      got: () => (async () => {
+      }, 'false|true|cloudflare-challenge|false|false|0|ws-response'),
+    deferredCase('browserless canary opens ws when snapshot self is already present near active login point',
+      async () => {
         let t = Date.UTC(2026, 6, 8, 1, 0, 0);
         let opened = false;
-        const posFrame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 20,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }],
-          bullets: []
-        });
+        const posFrame = encodeGrzFrameForTest(testPos(20, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }]));
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
           snapshotPath: '/snapshot',
@@ -28557,10 +25557,7 @@ async function runSelfTest() {
             loginPointSafety: { point: { x: 0, y: 0, hp: 79, source: 'test' } }
           },
           fetchImpl: async () => fakeResponseForTest({
-            body: {
-              type: 'snapshot',
-              tick: 19,
-              entities: [
+            body: testSnapshot(19, [
                 { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 },
                 {
                   entity_id: 2,
@@ -28574,11 +25571,7 @@ async function runSelfTest() {
                   stamina_5s_remaining_milli: 5000,
                   stamina_5s_limit_milli: 10000
                 }
-              ],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+              ])
           }),
           openBrowserlessWs: async options => {
             opened = true;
@@ -28604,30 +25597,15 @@ async function runSelfTest() {
           result.stats.selfPresent.true,
           result.leave.ok
         ].join('|');
-      })(),
-      want: 'true|true|true|self-present-reentry|active-near-login-point|true|true|active-near-login-point|1|true'
-    },
-    {
-      name: 'browserless movement-only canary sends velocity without shooting',
-      got: () => (async () => {
+      }, 'true|true|true|self-present-reentry|active-near-login-point|true|true|active-near-login-point|1|true'),
+    deferredCase('browserless movement-only canary sends velocity without shooting',
+      async () => {
         let t = Date.UTC(2026, 6, 8, 1, 0, 0);
         let wsOptions = null;
         let sleepCount = 0;
         const commands = [];
-        const posFrame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 20,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90, stamina_5s_remaining_milli: 1000 }],
-          bullets: []
-        });
-        const snapshotFrame = encodeGrzFrameForTest({
-          type: 'snapshot',
-          tick: 21,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90, stamina_5s_remaining_milli: 1000 }],
-          bullets: [],
-          coin_drops: [{ drop_id: 2, amount: 3, x: 1100, y: 200 }],
-          messages: []
-        });
+        const posFrame = encodeGrzFrameForTest(testPos(20, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90, stamina_5s_remaining_milli: 1000 }]));
+        const snapshotFrame = encodeGrzFrameForTest(testSnapshot(21, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90, stamina_5s_remaining_milli: 1000 }], [{ drop_id: 2, amount: 3, x: 1100, y: 200 }]));
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
           snapshotPath: '/snapshot',
@@ -28654,14 +25632,7 @@ async function runSelfTest() {
             loginPointSafety: { point: { x: 100, y: 200, hp: 79, source: 'test' } }
           },
           fetchImpl: async () => fakeResponseForTest({
-            body: {
-              type: 'snapshot',
-              tick: 19,
-              entities: [{ entity_id: 1, user_id: 7, x: 100, y: 200, hp: 90 }],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+            body: testSnapshot(19, [{ entity_id: 1, user_id: 7, x: 100, y: 200, hp: 90 }])
           }),
           openBrowserlessWs: async options => {
             wsOptions = options;
@@ -28686,24 +25657,16 @@ async function runSelfTest() {
           commands[commands.length - 1],
           !commands.includes('shoot')
         ].join('|');
-      })(),
-      want: 'true|movement-only|true|3|2|false|pending|true|vel 0 0|true'
-    },
-    {
-      name: 'browserless profit-live canary flees before profit action under threat',
-      got: () => (async () => {
+      }, 'true|movement-only|true|3|2|false|pending|true|vel 0 0|true'),
+    deferredCase('browserless profit-live canary flees before profit action under threat',
+      async () => {
         let t = Date.UTC(2026, 6, 8, 1, 0, 0);
         let wsOptions = null;
         const commands = [];
-        const posFrame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 30,
-          entities: [
+        const posFrame = encodeGrzFrameForTest(testPos(30, [
             { entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 1000 },
             { entity_id: 2, user_id: 8, name: 'active-invulnerable', x: 600, y: 200, hp: 100, current_join_mode: 'Active', firing: true, invulnerable_remaining_ms: 5000 }
-          ],
-          bullets: []
-        });
+          ]));
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
           snapshotPath: '/snapshot',
@@ -28727,14 +25690,7 @@ async function runSelfTest() {
             loginPointSafety: { point: { x: 100, y: 200, hp: 79, source: 'test' } }
           },
           fetchImpl: async () => fakeResponseForTest({
-            body: {
-              type: 'snapshot',
-              tick: 29,
-              entities: [{ entity_id: 1, user_id: 7, x: 100, y: 200, hp: 90 }],
-              bullets: [],
-              coin_drops: [{ drop_id: 3, amount: 10, x: 300, y: 200 }],
-              messages: []
-            }
+            body: testSnapshot(29, [{ entity_id: 1, user_id: 7, x: 100, y: 200, hp: 90 }], [{ drop_id: 3, amount: 10, x: 300, y: 200 }])
           }),
           openBrowserlessWs: async options => {
             wsOptions = options;
@@ -28757,22 +25713,14 @@ async function runSelfTest() {
           result.decisions.last.kind,
           result.decisions.last.reason
         ].join('|');
-      })(),
-      want: 'true||||2|vel 0 0,vel 0 0|recover|wait-for-full-stamina-and-hp'
-    },
-    {
-      name: 'browserless realtime worker noop does not block profit planner',
-      got: () => (async () => {
+      }, 'true||||2|vel 0 0,vel 0 0|recover|wait-for-full-stamina-and-hp'),
+    deferredCase('browserless realtime worker noop does not block profit planner',
+      async () => {
         let t = Date.UTC(2026, 6, 8, 1, 0, 0);
         let wsOptions = null;
         let realtimeEvaluations = 0;
         let plannerDecisions = 0;
-        const frame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 30,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 }],
-          bullets: []
-        });
+        const frame = encodeGrzFrameForTest(testPos(30, [{ entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 }]));
         const realtimeWorker = {
           ready: async () => true,
           evaluate: async state => {
@@ -28830,14 +25778,7 @@ async function runSelfTest() {
           },
           onDecision: () => { plannerDecisions += 1; },
           fetchImpl: async () => fakeResponseForTest({
-            body: {
-              type: 'snapshot',
-              tick: 29,
-              entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100 }],
-              bullets: [],
-              coin_drops: [{ drop_id: 3, amount: 2, x: 1000, y: 0 }],
-              messages: []
-            }
+            body: testSnapshot(29, [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100 }], [{ drop_id: 3, amount: 2, x: 1000, y: 0 }])
           }),
           openBrowserlessWs: async options => {
             wsOptions = options;
@@ -28857,25 +25798,17 @@ async function runSelfTest() {
           plannerDecisions > 0,
           realtimeEvaluations > 0
         ].join('|');
-      })(),
-      want: 'true|1|0|true|true'
-    },
-    {
-      name: 'browserless combat-live canary sends guarded shoot only when enabled',
-      got: () => (async () => {
+      }, 'true|1|0|true|true'),
+    deferredCase('browserless combat-live canary sends guarded shoot only when enabled',
+      async () => {
         let t = Date.UTC(2026, 6, 8, 1, 0, 0);
         let wsOptions = null;
         let sleepCount = 0;
         const commands = [];
-        const posFrame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 30,
-          entities: [
+        const posFrame = encodeGrzFrameForTest(testPos(30, [
             { entity_id: 1, user_id: 7, name: 'self', x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 6000 },
             { entity_id: 2, user_id: 8, name: 'active', x: 1000, y: 0, hp: 80, current_join_mode: 'Active', firing: true, drop: 8 }
-          ],
-          bullets: []
-        });
+          ]));
         const ackFrame = encodeGrzFrameForTest({
           type: 'shoot_ok',
           bullet_id: 99,
@@ -28931,14 +25864,7 @@ async function runSelfTest() {
             loginPointSafety: { point: { x: 0, y: 0, hp: 79, source: 'test' } }
           },
           fetchImpl: async () => fakeResponseForTest({
-            body: {
-              type: 'snapshot',
-              tick: 29,
-              entities: [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100 }],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+            body: testSnapshot(29, [{ entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100 }])
           }),
           openBrowserlessWs: async options => {
             wsOptions = options;
@@ -28962,12 +25888,9 @@ async function runSelfTest() {
           result.decisions.last.combat.shooting.commandSuppressed,
           result.leave.ok
         ].join('|');
-      })(),
-      want: 'true|combat-live|true|true|true|99|combat-live|false|true'
-    },
-    {
-      name: 'browserless read-only canary blocks before ws without login point',
-      got: () => (async () => {
+      }, 'true|combat-live|true|true|true|99|combat-live|false|true'),
+    deferredCase('browserless read-only canary blocks before ws without login point',
+      async () => {
         let opened = false;
         let fetched = false;
         const result = await runReadOnlyCanary({
@@ -28981,14 +25904,7 @@ async function runSelfTest() {
           fetchImpl: async () => {
             fetched = true;
             return fakeResponseForTest({
-              body: {
-                type: 'snapshot',
-                tick: 1,
-                entities: [{ entity_id: 2, user_id: 8, name: 'other', x: 100, y: 200, hp: 100 }],
-                bullets: [],
-                coin_drops: [],
-                messages: []
-              }
+              body: testSnapshot(1, [{ entity_id: 2, user_id: 8, name: 'other', x: 100, y: 200, hp: 100 }])
             });
           },
           openBrowserlessWs: async () => {
@@ -29004,20 +25920,12 @@ async function runSelfTest() {
           fetched,
           opened
         ].join('|');
-      })(),
-      want: 'false|missing-login-point|snapshot safety not confirmed: missing-login-point|true|false'
-    },
-    {
-      name: 'browserless read-only canary reconnects when snapshot already has self without login point',
-      got: () => (async () => {
+      }, 'false|missing-login-point|snapshot safety not confirmed: missing-login-point|true|false'),
+    deferredCase('browserless read-only canary reconnects when snapshot already has self without login point',
+      async () => {
         let t = Date.UTC(2026, 6, 8, 1, 0, 0);
         let opened = false;
-        const posFrame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 2,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 300, y: 400, hp: 88 }],
-          bullets: []
-        });
+        const posFrame = encodeGrzFrameForTest(testPos(2, [{ entity_id: 1, user_id: 7, name: 'self', x: 300, y: 400, hp: 88 }]));
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
           userId: 7,
@@ -29028,17 +25936,10 @@ async function runSelfTest() {
           sleep: async ms => { t += ms; },
           persistedState: {},
           fetchImpl: async () => fakeResponseForTest({
-            body: {
-              type: 'snapshot',
-              tick: 1,
-              entities: [
+            body: testSnapshot(1, [
                 { entity_id: 1, user_id: 7, name: 'self', x: 300, y: 400, hp: 88 },
                 { entity_id: 2, user_id: 8, name: 'active', x: 320, y: 420, hp: 100, current_join_mode: 'Active', life: 'Alive' }
-              ],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+              ])
           }),
           openBrowserlessWs: async options => {
             opened = true;
@@ -29062,23 +25963,15 @@ async function runSelfTest() {
           result.entry.firstSelf.y,
           result.leave.ok
         ].join('|');
-      })(),
-      want: 'true|self-present-reentry|missing-login-point|true|true|300|400|true'
-    },
-    {
-      name: 'browserless read-only canary requires three safe login point checks before ws',
-      got: () => (async () => {
+      }, 'true|self-present-reentry|missing-login-point|true|true|300|400|true'),
+    deferredCase('browserless read-only canary requires three safe login point checks before ws',
+      async () => {
         let t = Date.UTC(2026, 6, 8, 1, 0, 0);
         let fetchCount = 0;
         let sleepMs = 0;
         let opened = false;
         const progress = [];
-        const posFrame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 4,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }],
-          bullets: []
-        });
+        const posFrame = encodeGrzFrameForTest(testPos(4, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }]));
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
           snapshotPath: '/snapshot',
@@ -29108,14 +26001,7 @@ async function runSelfTest() {
           fetchImpl: async () => {
             fetchCount += 1;
             return fakeResponseForTest({
-              body: {
-                type: 'snapshot',
-                tick: fetchCount,
-                entities: [{ entity_id: 2, user_id: 8, name: 'idle', x: 50000, y: 50000, hp: 100 }],
-                bullets: [],
-                coin_drops: [],
-                messages: []
-              }
+              body: testSnapshot(fetchCount, [{ entity_id: 2, user_id: 8, name: 'idle', x: 50000, y: 50000, hp: 100 }])
             });
           },
           openBrowserlessWs: async options => {
@@ -29140,28 +26026,15 @@ async function runSelfTest() {
           progress.join(','),
           result.leave.ok
         ].join('|');
-      })(),
-      want: 'true|true|3|61000|3|3|true|1/3/false,2/3/false,3/3/true|true'
-    },
-    {
-      name: 'browserless read-only canary does not fail safety after deadline',
-      got: () => (async () => {
+      }, 'true|true|3|61000|3|3|true|1/3/false,2/3/false,3/3/true|true'),
+    deferredCase('browserless read-only canary does not fail safety after deadline',
+      async () => {
         let t = Date.UTC(2026, 6, 8, 1, 0, 0);
         let deadlineMs = 0;
         let wsOptions = null;
         let sentLateNoSelf = false;
-        const posFrame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 40,
-          entities: [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }],
-          bullets: []
-        });
-        const noSelfFrame = encodeGrzFrameForTest({
-          type: 'pos',
-          tick: 41,
-          entities: [{ entity_id: 2, user_id: 8, name: 'other', x: 150, y: 200, hp: 90 }],
-          bullets: []
-        });
+        const posFrame = encodeGrzFrameForTest(testPos(40, [{ entity_id: 1, user_id: 7, name: 'self', x: 100, y: 200, hp: 90 }]));
+        const noSelfFrame = encodeGrzFrameForTest(testPos(41, [{ entity_id: 2, user_id: 8, name: 'other', x: 150, y: 200, hp: 90 }]));
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://grasp-rat-game.h-e.top',
           snapshotPath: '/snapshot',
@@ -29187,14 +26060,7 @@ async function runSelfTest() {
             loginPointSafety: { point: { x: 100, y: 200, hp: 79, source: 'test' } }
           },
           fetchImpl: async () => fakeResponseForTest({
-            body: {
-              type: 'snapshot',
-              tick: 39,
-              entities: [{ entity_id: 1, user_id: 7, x: 100, y: 200, hp: 90 }],
-              bullets: [],
-              coin_drops: [],
-              messages: []
-            }
+            body: testSnapshot(39, [{ entity_id: 1, user_id: 7, x: 100, y: 200, hp: 90 }])
           }),
           openBrowserlessWs: async options => {
             wsOptions = options;
@@ -29222,12 +26088,9 @@ async function runSelfTest() {
           result.stats.selfPresent.false,
           result.leave.ok
         ].join('|');
-      })(),
-      want: 'true|||1|true'
-    },
-    {
-      name: 'browserless safety controller classifies unsafe states',
-      got: (() => {
+      }, 'true|||1|true'),
+    checkCase('browserless safety controller classifies unsafe states',
+      () => {
         const safeSelf = { user_id: 7, x: 1, y: 2, hp: 90, stamina_5s_remaining_milli: 1000 };
         const checks = [
           evaluateBrowserlessSafety({}, { snapshotSafety: { ok: false, reason: 'active-near-login-point' }, nowMs: 1000 }).reason,
@@ -29245,16 +26108,14 @@ async function runSelfTest() {
           }).reason
         ];
         return checks.join('|');
-      })(),
-      want: 'unsafe-login-point|ws-error|ws-closed|frame-gap|no-self|safe|stale-self|stamina-exhausted|direct-leave-failed|safe'
-    },
-    {
-      // 掉线/掉帧退出时角色仍留在场内且没有指令在途, 所以安全事件要带上最后
-      // 一个受控帧的 tick/HP/Drop/坐标; 重登时再配对成一行
-      // transport-disconnect-recovery, 这段真空就只看两行日志。仅诊断, 不改变
-      // 任何决策。
-      name: 'transport-loss safety events carry last controlled frame and pair with re-login',
-      got: (() => {
+      },
+      'unsafe-login-point|ws-error|ws-closed|frame-gap|no-self|safe|stale-self|stamina-exhausted|direct-leave-failed|safe'),
+    // 掉线/掉帧退出时角色仍留在场内且没有指令在途, 所以安全事件要带上最后
+    // 一个受控帧的 tick/HP/Drop/坐标; 重登时再配对成一行
+    // transport-disconnect-recovery, 这段真空就只看两行日志。仅诊断, 不改变
+    // 任何决策。
+    checkCase('transport-loss safety events carry last controlled frame and pair with re-login',
+      () => {
         const lastFrameAtMs = 1792657300000;
         const lossState = {
           realtime: {
@@ -29314,12 +26175,10 @@ async function runSelfTest() {
           stale === null,
           future === null
         ].join('|');
-      })(),
-      want: 'ws-closed|1170353|67|20080|1500|frame-gap|18054|6000|ws-closed|1792657301500|81500|67|67|0|5999|66268|20080|10.0.0.112|true|true'
-    },
-    {
-      name: 'browserless frame-gap uses quiet soft-stop but keeps combat and low-hp hard exits',
-      got: (() => {
+      },
+      'ws-closed|1170353|67|20080|1500|frame-gap|18054|6000|ws-closed|1792657301500|81500|67|67|0|5999|66268|20080|10.0.0.112|true|true'),
+    checkCase('browserless frame-gap uses quiet soft-stop but keeps combat and low-hp hard exits',
+      () => {
         let t = 1000;
         const quietState = tick => ({
           realtime: {
@@ -29406,12 +26265,10 @@ async function runSelfTest() {
           lowHpHard.detail.risk.lowHp,
           clearedCycle.reason
         ].join('|');
-      })(),
-      want: 'frame-gap-soft-stop|true|frame-gap-soft-stop|frame-gap-soft-recovered|true|frame-gap|hard-deadline|frame-gap|true|frame-gap|true|safe'
-    },
-    {
-      name: 'browserless safety controller explicit stop persists until cleared',
-      got: (() => {
+      },
+      'frame-gap-soft-stop|true|frame-gap-soft-stop|frame-gap-soft-recovered|true|frame-gap|hard-deadline|frame-gap|true|frame-gap|true|safe'),
+    checkCase('browserless safety controller explicit stop persists until cleared',
+      () => {
         let t = 1000;
         const controller = createBrowserlessSafetyController({ now: () => t });
         const requested = controller.requestStop('explicit-stop', { source: 'test' });
@@ -29432,12 +26289,9 @@ async function runSelfTest() {
           clear.ok,
           clear.reason
         ].join('|');
-      })(),
-      want: 'explicit-stop|test|explicit-stop|true|safe'
-    },
-    {
-      name: 'browserless safety controller preserves typed restart drain stop reason',
-      got: (() => {
+      }, 'explicit-stop|test|explicit-stop|true|safe'),
+    checkCase('browserless safety controller preserves typed restart drain stop reason',
+      () => {
         const controller = createBrowserlessSafetyController({ now: () => 1000 });
         const requested = controller.requestStop('restart-drain-ready', { source: 'restart-drain' });
         const stopped = controller.evaluate({
@@ -29445,12 +26299,9 @@ async function runSelfTest() {
           frameAges: {}
         }, { nowMs: 1200 });
         return [requested.reason, stopped.reason, stopped.detail.source].join('|');
-      })(),
-      want: 'restart-drain-ready|restart-drain-ready|restart-drain'
-    },
-    {
-      name: 'browserless no-self is session recovery without leave confirmation',
-      got: (() => {
+      }, 'restart-drain-ready|restart-drain-ready|restart-drain'),
+    checkCase('browserless no-self is session recovery without leave confirmation',
+      () => {
         const event = evaluateBrowserlessSafety({
           realtime: { self: null, lastSelf: { user_id: 7, hp: 82, x: 10, y: 20 }, tick: 99, receivedAtMs: 4500 },
           fallback: { tick: 100, self: null, messages: [{ text: 'left user 7' }] },
@@ -29477,37 +26328,20 @@ async function runSelfTest() {
           event.detail.ws.open,
           event.detail.snapshot.containsSelf
         ].join('|');
-      })(),
-      want: 'no-self|session-recovery|false|false|false|true|false|99|82|8|1|false|false'
-    },
-    {
-      name: 'browserless decision keeps realtime self during stale confirmation window',
-      got: (() => {
-        const decision = buildBrowserlessDecision({
-          userId: 7,
-          realtime: {
-            tick: 62,
-            frameAgeMs: 4000,
-            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
-            entities: [
+      }, 'no-self|session-recovery|false|false|false|true|false|99|82|8|1|false|false'),
+    checkCase('browserless decision keeps realtime self during stale confirmation window',
+      () => {
+        const decision = buildBrowserlessDecision(testPlayerState(testRealtime(62, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 }, [
               { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 }
-            ],
-            bullets: [],
-            coinDrops: []
-          },
-          fallback: { coinDrops: [] }
-        }, {}, {
+            ], 4000)), {}, {
           nowMs: 5000,
           controlMode: 'profit-live',
           staleSelfMs: 3000
         });
         return decision.reason;
-      })(),
-      want: 'no-profitable-candidate'
-    },
-    {
-      name: 'browserless safety exit preserves control until verified leave callback',
-      got: () => (async () => {
+      }, 'no-profitable-candidate'),
+    deferredCase('browserless safety exit preserves control until verified leave callback',
+      async () => {
         const sent = [];
         const confirmed = [];
         const result = await executeSafetyExit({
@@ -29543,12 +26377,9 @@ async function runSelfTest() {
           result.confirmedControlClose.closed,
           result.leaveFailure === null
         ].join('|');
-      })(),
-      want: 'true|false|preserve-control-until-leave-confirmed||true|7|true|true|true'
-    },
-    {
-      name: 'browserless action adapter seals repeats and rejects post-leave sends',
-      got: (() => {
+      }, 'true|false|preserve-control-until-leave-confirmed||true|7|true|true|true'),
+    checkCase('browserless action adapter seals repeats and rejects post-leave sends',
+      () => {
         const sent = [];
         const adapter = createBrowserlessActionAdapter({
           transport: {
@@ -29581,17 +26412,11 @@ async function runSelfTest() {
           state.transportSealReason,
           sent.join(';')
         ].join('|');
-      })(),
-      want: 'true|true|false|leave-confirmed|true|leave-confirmed|v:1,0;s:1000,0'
-    },
-    {
-      name: 'browserless combat selector source does not reference snapshot state',
-      got: /snapshot|fallback|coinDrops/.test(selectRealtimeCombatState.toString()),
-      want: false
-    },
-    {
-      name: 'browserless realtime control preserves urgent safety and combat priorities',
-      got: (() => {
+      }, 'true|true|false|leave-confirmed|true|leave-confirmed|v:1,0;s:1000,0'),
+    checkCase('browserless combat selector source does not reference snapshot state',
+      () => /snapshot|fallback|coinDrops/.test(selectRealtimeCombatState.toString()), false),
+    checkCase('browserless realtime control preserves urgent safety and combat priorities',
+      () => {
         const self = {
           entity_id: 1,
           user_id: 7,
@@ -29657,12 +26482,9 @@ async function runSelfTest() {
           fastCombat.action.reason,
           idle.action === null
         ].join('|');
-      })(),
-      want: 'flee|avoid-invulnerable-target|flee|avoid-invulnerable-target|-1|combat-live|combat-live-realtime|true'
-    },
-    {
-      name: 'browserless realtime input exposes substage scale and reuses same-tick normalized view',
-      got: (() => {
+      }, 'flee|avoid-invulnerable-target|flee|avoid-invulnerable-target|-1|combat-live|combat-live-realtime|true'),
+    checkCase('browserless realtime input exposes substage scale and reuses same-tick normalized view',
+      () => {
         const self = { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 };
         const target = { entity_id: 2, user_id: 8, x: 1000, y: 0, vx: 20, hp: 100, current_join_mode: 'Active', firing: true };
         const state = {
@@ -29691,12 +26513,9 @@ async function runSelfTest() {
           last.scale?.input?.prioritizedEntityCount,
           last.scale?.visibleTargetCount
         ].join('|');
-      })(),
-      want: '3|true|true|2|2|1'
-    },
-    {
-      name: 'browserless realtime combat input reconciles tracker annotations once per fresh frame',
-      got: (() => {
+      }, '3|true|true|2|2|1'),
+    checkCase('browserless realtime combat input reconciles tracker annotations once per fresh frame',
+      () => {
         let easyKillStatusCalls = 0;
         let visibleTargetCalls = 0;
         let damageStatusCalls = 0;
@@ -29775,12 +26594,9 @@ async function runSelfTest() {
           result.action?.kind,
           result.combat?.target?.userId ?? result.combat?.target?.user_id
         ].join('|');
-      })(),
-      want: '2|1|1|combat-live|8'
-    },
-    {
-      name: 'browserless realtime control prioritizes fresh high-value self-kill drops with safe combat-aware movement',
-      got: (() => {
+      }, '2|1|1|combat-live|8'),
+    checkCase('browserless realtime control prioritizes fresh high-value self-kill drops with safe combat-aware movement',
+      () => {
         const self = {
           entity_id: 106,
           user_id: 7,
@@ -29886,12 +26702,10 @@ async function runSelfTest() {
           stale.input.loot.blockedReason || stale.input.loot.reason,
           stale.action?.reason || ''
         ].join('|');
-      })(),
-      want: 'coin|post-kill-drop-priority|57|34711|true|player:34711|true|true|57|huaming song|coin|post-kill-drop-priority|true|false|snapshot-stale|'
-    },
-    {
-      name: 'browserless healthy self-kill loot commitment survives invulnerable respawn fire and hp-gap pressure',
-      got: (() => {
+      },
+      'coin|post-kill-drop-priority|57|34711|true|player:34711|true|true|57|huaming song|coin|post-kill-drop-priority|true|false|snapshot-stale|'),
+    checkCase('browserless healthy self-kill loot commitment survives invulnerable respawn fire and hp-gap pressure',
+      () => {
         const nowMs = Date.UTC(2026, 7, 11, 16, 15, 47);
         const stateFor = ({
           hp = 79,
@@ -30044,12 +26858,10 @@ async function runSelfTest() {
           missing.input?.loot?.candidate === null,
           ['coin', 'seek-coin', 'patrol'].includes(missing.action?.kind)
         ].join('|');
-      })(),
-      want: 'combat-live|post-kill-loot-safe-dodge|safe-dodge-toward-coin|true|false|combat-live|post-kill-loot-damage-commit|damage-commit|true|false|false|coin|damage-commit|true|combat-low-hp-secondary-leave|combat-critical-hp-leave|true|true|false'
-    },
-    {
-      name: 'browserless healthy post-injury coin priority defers hp-gap exit',
-      got: (() => {
+      },
+      'combat-live|post-kill-loot-safe-dodge|safe-dodge-toward-coin|true|false|combat-live|post-kill-loot-damage-commit|damage-commit|true|false|false|coin|damage-commit|true|combat-low-hp-secondary-leave|combat-critical-hp-leave|true|true|false'),
+    checkCase('browserless healthy post-injury coin priority defers hp-gap exit',
+      () => {
         const state = {
           userId: 7,
           realtime: {
@@ -30091,12 +26903,9 @@ async function runSelfTest() {
           decision.input.loot.deferredCombatExitReason || '',
           decision.action?.shouldLeave === true
         ].join('|');
-      })(),
-      want: 'coin|high-value-visible-coin-priority|||false'
-    },
-    {
-      name: 'browserless coin priority still yields at hp threshold',
-      got: (() => {
+      }, 'coin|high-value-visible-coin-priority|||false'),
+    checkCase('browserless coin priority still yields at hp threshold',
+      () => {
         const state = {
           userId: 7,
           realtime: {
@@ -30129,12 +26938,9 @@ async function runSelfTest() {
           combatDisadvantageMinSamples: 1
         });
         return [decision.action?.kind, decision.action?.reason, decision.action?.shouldLeave === true].join('|');
-      })(),
-      want: 'safety-exit|combat-low-hp-secondary-leave|true'
-    },
-    {
-      name: 'browserless realtime nearby snapshot rows stay bounded without pinning distant high-value coins',
-      got: (() => {
+      }, 'safety-exit|combat-low-hp-secondary-leave|true'),
+    checkCase('browserless realtime nearby snapshot rows stay bounded without pinning distant high-value coins',
+      () => {
         const self = {
           entity_id: 1,
           user_id: 7,
@@ -30182,12 +26988,9 @@ async function runSelfTest() {
           decision.input.nearby.c.some(row => row[0] === 'high-far'),
           decision.input.nearby.c.every(row => Number(row[2]) <= 50000)
         ].join('|');
-      })(),
-      want: '48|48|false|true'
-    },
-    {
-      name: 'browserless realtime high-value loot keeps healthy post-injury pickup but yields at low hp',
-      got: (() => {
+      }, '48|48|false|true'),
+    checkCase('browserless realtime high-value loot keeps healthy post-injury pickup but yields at low hp',
+      () => {
         const self = {
           entity_id: 1,
           user_id: 7,
@@ -30236,12 +27039,9 @@ async function runSelfTest() {
           lowHp.input.loot.blockedReason,
           lowHp.action?.reason || 'none'
         ].join('|');
-      })(),
-      want: '|high-value-visible-coin-priority|5|self-hp-below-loot-threshold|combat-low-hp-secondary-leave'
-    },
-    {
-      name: 'browserless snapshot self-kill evidence uses stable ids and kill ticks',
-      got: (() => {
+      }, '|high-value-visible-coin-priority|5|self-hp-below-loot-threshold|combat-low-hp-secondary-leave'),
+    checkCase('browserless snapshot self-kill evidence uses stable ids and kill ticks',
+      () => {
         const evidence = snapshotSelfKillEvidence({
           tick: 1287800,
           messages: [
@@ -30250,12 +27050,9 @@ async function runSelfTest() {
           ]
         }, 7);
         return [evidence.length, evidence[0].targetUserId, evidence[0].tick, evidence[0].targetName].join('|');
-      })(),
-      want: '1|34711|1287800|xuanze00'
-    },
-    {
-      name: 'browserless observed-kill evidence adds competitor kills that self-kill evidence drops',
-      got: (() => {
+      }, '1|34711|1287800|xuanze00'),
+    checkCase('browserless observed-kill evidence adds competitor kills that self-kill evidence drops',
+      () => {
         const snapshot = {
           tick: 500,
           messages: [
@@ -30282,12 +27079,9 @@ async function runSelfTest() {
           observed.find(item => item.targetUserId === 31361)?.killerUserId,
           observed.find(item => item.targetUserId === 222)?.killerKnown
         ].join('|');
-      })(),
-      want: '111|111,222,31361|31361|99|false'
-    },
-    {
-      name: 'browserless kill-message authorship diagnostic separates self, other and unknown killers',
-      got: (() => {
+      }, '111|111,222,31361|31361|99|false'),
+    checkCase('browserless kill-message authorship diagnostic separates self, other and unknown killers',
+      () => {
         const authorship = summarizeKillMessageAuthorship([
           { kind: 'kill', user_id: 7, target_user_id: 111, tick: 480 },
           { kind: 'kill', user_id: 99, target_user_id: 31361, tick: 470 },
@@ -30304,12 +27098,9 @@ async function runSelfTest() {
           authorship.selfVictim,
           authorship.distinctOtherKillers
         ].join('|');
-      })(),
-      want: '5|1|3|1|1|2'
-    },
-    {
-      name: 'browserless combat input filters passive profit population but retains realtime evidence',
-      got: (() => {
+      }, '5|1|3|1|1|2'),
+    checkCase('browserless combat input filters passive profit population but retains realtime evidence',
+      () => {
         const self = { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, current_join_mode: 'Active' };
         const passive = Array.from({ length: 40 }, (_, index) => ({
           entity_id: 100 + index,
@@ -30336,12 +27127,35 @@ async function runSelfTest() {
           fallback: { frameAgeMs: 0, entities: [], coinDrops: [] }
         }, { userId: 7, nowMs: 1000 }, { combatTarget: { id: 88 } });
         return input.visibleTargets.map(item => item.user_id).sort((a, b) => a - b).join(',');
-      })(),
-      want: '8,88,99'
-    },
-    {
-      name: 'browserless decision worker keeps full planning off the caller thread',
-      got: () => (async () => {
+      }, '8,88,99'),
+    checkCase('browserless worker tracker options keep context boundaries and effects isolated',
+      () => {
+        const context = {
+          easyKillStatus: { players: [{ userId: 8 }] },
+          damageStatus: { players: [], userIds: [8] },
+          combatCompletionByUserId: { '8': { probability: 0.9, source: 'observed' } },
+          dynamicWhitelistStatus: { memberUserIds: [8], userIds: [8] }
+        };
+        const effects = [];
+        const inherited = workerTrackerOptions({ options: {}, context }, effects);
+        const explicit = workerTrackerOptions({ options: { dailyDamageUserIds: [9] }, context }, []);
+        const status = inherited.easyKillPlayerTracker.status();
+        const result = inherited.easyKillPlayerTracker.observeCombatShot({ tick: 2 });
+        return [
+          inherited.dailyDamageUserIds.join(','),
+          explicit.dailyDamageUserIds.join(','),
+          status === context.easyKillStatus,
+          inherited.damagePlayerTracker.status().userIds.join(','),
+          inherited.combatCompletionTracker.probability(8).source,
+          inherited.combatCompletionTracker.probability(9).source,
+          result,
+          effects.length,
+          effects[0]?.args[0]?.tick,
+          Object.prototype.hasOwnProperty.call(inherited, 'dynamicWhitelistMemberUserIds')
+        ].join('|');
+      }, '8|9|true|8|observed|conservative-prior||1|2|false'),
+    deferredCase('browserless decision worker keeps full planning off the caller thread',
+      async () => {
         const self = {
           entity_id: 1,
           user_id: 7,
@@ -30363,7 +27177,7 @@ async function runSelfTest() {
           await worker.ready();
           const result = await worker.decide({
             userId: 7,
-            realtime: { tick: 1, frameAgeMs: 0, self, entities: [self], bullets: [], coinDrops: [] },
+            realtime: testRealtime(1, self, [self]),
             fallback: { tick: 1, frameAgeMs: 0, self, entities: [self], bullets: [], coinDrops: [], messages: [] },
             command: null
           }, { nowMs: 1000, controlMode: 'profit-live', combatEnabled: true }, {}, null);
@@ -30376,12 +27190,9 @@ async function runSelfTest() {
         } finally {
           await worker.close();
         }
-      })(),
-      want: 'true|true|true|true'
-    },
-    {
-      name: 'browserless same-target persistence patches retain threat and metric evidence',
-      got: (() => {
+      }, 'true|true|true|true'),
+    checkCase('browserless same-target persistence patches retain threat and metric evidence',
+      () => {
         const adapter = createBrowserlessDecisionAdapter({ userId: 7, controlMode: 'profit-live' });
         adapter.patchState({
           combatTarget: { id: '8', hasDamagedSelf: true, lastThreatAt: 1000 },
@@ -30405,12 +27216,9 @@ async function runSelfTest() {
           state.combatMetricsByTarget['8'].selfDamage,
           state.combatMetricsByTarget['8'].targetDamage
         ].join('|');
-      })(),
-      want: 'true|1000|90|true|1000|90|500|3|6'
-    },
-    {
-      name: 'browserless realtime patch does not reset worker-owned post-attack settlement',
-      got: () => (async () => {
+      }, 'true|1000|90|true|1000|90|500|3|6'),
+    deferredCase('browserless realtime patch does not reset worker-owned post-attack settlement',
+      async () => {
         const options = {
           ...buildBrowserlessRuntimeDefaults({}),
           userId: 7,
@@ -30464,7 +27272,7 @@ async function runSelfTest() {
         };
         const state = tick => ({
           userId: 7,
-          realtime: { tick, frameAgeMs: 0, self, entities: [self, alternative], bullets: [], coinDrops: [] },
+          realtime: testRealtime(tick, self, [self, alternative]),
           fallback: { tick, frameAgeMs: 0, self, entities: [self, alternative], bullets: [], coinDrops: [], messages: [] },
           command: null
         });
@@ -30491,12 +27299,9 @@ async function runSelfTest() {
         } finally {
           await worker.close();
         }
-      })(),
-      want: 'false|post-attack-drop-wait-position|pending|true|1|true|true|1|true|true|1|true'
-    },
-    {
-      name: 'browserless realtime patch preserves worker-owned outside-center idle timer',
-      got: () => (async () => {
+      }, 'false|post-attack-drop-wait-position|pending|true|1|true|true|1|true|true|1|true'),
+    deferredCase('browserless realtime patch preserves worker-owned outside-center idle timer',
+      async () => {
         const options = {
           ...buildBrowserlessRuntimeDefaults({}),
           userId: 7,
@@ -30531,7 +27336,7 @@ async function runSelfTest() {
         };
         const state = tick => ({
           userId: 7,
-          realtime: { tick, frameAgeMs: 0, self, entities: [self], bullets: [], coinDrops: [] },
+          realtime: testRealtime(tick, self, [self]),
           fallback: { tick, frameAgeMs: 0, self, entities: [self], bullets: [], coinDrops: [], messages: [] },
           command: null
         });
@@ -30552,12 +27357,9 @@ async function runSelfTest() {
         } finally {
           await worker.close();
         }
-      })(),
-      want: 'false|0|179999|leave|outside-center-idle-timeout-leave|true|180000'
-    },
-    {
-      name: 'browserless local log store appends redacted UTC+8 day files',
-      got: () => withTempDirForTest(async dir => {
+      }, 'false|0|179999|leave|outside-center-idle-timeout-leave|true|180000'),
+    deferredCase('browserless local log store appends redacted UTC+8 day files',
+      () => withTempDirForTest(async dir => {
         let current = Date.parse('2026-07-07T15:59:59.999Z');
         const store = createLocalLogStore({ logDir: dir, now: () => current });
         const first = store.append('runner', 'session-start', {
@@ -30586,12 +27388,9 @@ async function runSelfTest() {
           !/secret-token|secret-field|secret-code|secret-bearer|secret-url/.test(firstText + secondText + thirdText),
           store.readEntries('runner', '2026-07-07')[0]?.type
         ].join('|');
-      }),
-      want: '2026-07-07/runner.jsonl|2026-07-08/exits.jsonl|2026-07-08/ws.jsonl|true|true|true|true|session-start'
-    },
-    {
-      name: 'browserless background IO flushes redacted logs and atomic JSON',
-      got: () => withTempDirForTest(async dir => {
+      }), '2026-07-07/runner.jsonl|2026-07-08/exits.jsonl|2026-07-08/ws.jsonl|true|true|true|true|session-start'),
+    deferredCase('browserless background IO flushes redacted logs and atomic JSON',
+      () => withTempDirForTest(async dir => {
         const backgroundIo = createBrowserlessBackgroundIo();
         try {
           const store = createLocalLogStore({
@@ -30717,11 +27516,9 @@ async function runSelfTest() {
           await backgroundIo.close();
         }
       }),
-      want: 'true|0|true|[redacted]|true|true|true|7|true|2|true|5|9000|3|patched-after-complete-write|9|3|true|5|true|true|true|true'
-    },
-    {
-      name: 'browserless background IO continues after one operation failure',
-      got: () => withTempDirForTest(async dir => {
+      'true|0|true|[redacted]|true|true|true|7|true|2|true|5|9000|3|patched-after-complete-write|9|3|true|5|true|true|true|true'),
+    deferredCase('browserless background IO continues after one operation failure',
+      () => withTempDirForTest(async dir => {
         const errors = [];
         const backgroundIo = createBrowserlessBackgroundIo({
           onError: error => errors.push(error?.message || String(error))
@@ -30747,12 +27544,9 @@ async function runSelfTest() {
         } finally {
           await backgroundIo.close();
         }
-      }),
-      want: 'true|1|1|true|true'
-    },
-    {
-      name: 'browserless compact status source removes heavy history without changing output',
-      got: (() => {
+      }), 'true|1|1|true|true'),
+    checkCase('browserless compact status source removes heavy history without changing output',
+      () => {
         const largePayload = 'z'.repeat(20000);
         const snapshotSafety = {
           ok: true,
@@ -30831,12 +27625,9 @@ async function runSelfTest() {
           direct.nearby.playerLowHiddenCount,
           direct.nearby.coinLowHiddenCount
         ].join('|');
-      })(),
-      want: 'true|true|true|true|player:9667|post-kill-settlement|false|3|selected-afk,high-afk,active|1|2|1'
-    },
-    {
-      name: 'browserless compact panel uses one decision snapshot for action and nearby loot',
-      got: (() => {
+      }, 'true|true|true|true|player:9667|post-kill-settlement|false|3|selected-afk,high-afk,active|1|2|1'),
+    checkCase('browserless compact panel uses one decision snapshot for action and nearby loot',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           updatedAt: '2026-07-19T01:00:02.000Z',
           runner: {
@@ -30878,12 +27669,9 @@ async function runSelfTest() {
           compact.snapshotTick,
           compact.snapshotAt
         ].join('|');
-      })(),
-      want: 'coin|post-attack-drop-coin|drop-42|drop-42|1|42|2026-07-19T01:00:01.000Z'
-    },
-    {
-      name: 'browserless live-state merge replaces decision without deep cloning stable branches',
-      got: (() => {
+      }, 'coin|post-attack-drop-coin|drop-42|drop-42|1|42|2026-07-19T01:00:01.000Z'),
+    checkCase('browserless live-state merge replaces decision without deep cloning stable branches',
+      () => {
         const session = { userId: 7, authenticated: true };
         const action = { kind: 'wait', reason: 'old' };
         const combat = { target: { userId: 8 }, shooting: { wouldShoot: true } };
@@ -30913,12 +27701,9 @@ async function runSelfTest() {
           merged.stats.currentSession.coinsGained,
           base.stats.currentSession.coinsGained
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|true|false|true|4|3'
-    },
-    {
-      name: 'browserless live action publication shares one replace-only snapshot',
-      got: (() => {
+      }, 'true|true|true|true|true|true|false|true|4|3'),
+    checkCase('browserless live action publication shares one replace-only snapshot',
+      () => {
         const session = { userId: 7, authenticated: true };
         const previousAction = { kind: 'wait', reason: 'old' };
         const actionSnapshot = { kind: 'stop', reason: 'idle-hold', actionState: { stopCount: 1 } };
@@ -30946,12 +27731,9 @@ async function runSelfTest() {
           base.runner.currentAction === previousAction,
           merged.updatedAt
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|true|true|true|true|2026-08-02T00:00:00.000Z'
-    },
-    {
-      name: 'browserless normalized live stats update matches defensive normalization',
-      got: (() => {
+      }, 'true|true|true|true|true|true|true|true|true|2026-08-02T00:00:00.000Z'),
+    checkCase('browserless normalized live stats update matches defensive normalization',
+      () => {
         const startedAt = Date.parse('2026-08-02T00:00:00.000Z');
         const decision = atMs => ({
           at: new Date(atMs).toISOString(),
@@ -30990,12 +27772,9 @@ async function runSelfTest() {
           state.stats.currentSession.lastSeenAt === originalLastSeenAt,
           live.currentSession.lastSeenAt
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|2026-08-02T00:00:01.000Z'
-    },
-    {
-      name: 'browserless log retention keeps today and yesterday by UTC+8 day',
-      got: () => withTempDirForTest(async dir => {
+      }, 'true|true|true|true|true|2026-08-02T00:00:01.000Z'),
+    deferredCase('browserless log retention keeps today and yesterday by UTC+8 day',
+      () => withTempDirForTest(async dir => {
         for (const day of ['2026-07-04', '2026-07-05', '2026-07-06', '2026-07-07', '2026-07-08']) {
           fs.mkdirSync(path.join(dir, day), { recursive: true });
           fs.writeFileSync(path.join(dir, day, 'runner.jsonl'), '');
@@ -31013,21 +27792,15 @@ async function runSelfTest() {
           fs.existsSync(path.join(dir, '2026-07-07')),
           fs.existsSync(path.join(dir, 'misc'))
         ].join('|');
-      }),
-      want: '2026-07-07|2026-07-04,2026-07-05,2026-07-06|2026-07-07,2026-07-08|false|true|true'
-    },
-    {
-      name: 'browserless UTC+8 retention handles month and year boundaries',
-      got: [
+      }), '2026-07-07|2026-07-04,2026-07-05,2026-07-06|2026-07-07,2026-07-08|false|true|true'),
+    checkCase('browserless UTC+8 retention handles month and year boundaries',
+      () => [
         retentionCutoffDay({ nowMs: Date.parse('2026-02-28T15:59:59.999Z'), keepDays: 2 }),
         retentionCutoffDay({ nowMs: Date.parse('2026-02-28T16:00:00.000Z'), keepDays: 2 }),
         retentionCutoffDay({ nowMs: Date.parse('2026-12-31T16:00:00.000Z'), keepDays: 2 })
-      ].join('|'),
-      want: '2026-02-27|2026-02-28|2026-12-31'
-    },
-    {
-      name: 'browserless scheduled log retention cleans while process remains alive',
-      got: () => withTempDirForTest(async dir => {
+      ].join('|'), '2026-02-27|2026-02-28|2026-12-31'),
+    deferredCase('browserless scheduled log retention cleans while process remains alive',
+      () => withTempDirForTest(async dir => {
         for (const day of ['2026-07-06', '2026-07-07', '2026-07-08', '2026-07-09']) {
           fs.mkdirSync(path.join(dir, day), { recursive: true });
           fs.writeFileSync(path.join(dir, day, 'runner.jsonl'), '');
@@ -31061,12 +27834,9 @@ async function runSelfTest() {
           fs.existsSync(path.join(dir, '2026-07-06')),
           fs.existsSync(path.join(dir, '2026-07-07'))
         ].join('|');
-      }),
-      want: '5000|true|true|2026-07-06,2026-07-07|false|false'
-    },
-    {
-      name: 'browserless log summary counts streams and writes summary file',
-      got: () => withTempDirForTest(async dir => {
+      }), '5000|true|true|2026-07-06,2026-07-07|false|false'),
+    deferredCase('browserless log summary counts streams and writes summary file',
+      () => withTempDirForTest(async dir => {
         const store = createLocalLogStore({
           logDir: dir,
           now: () => Date.UTC(2026, 6, 8, 1, 0, 0)
@@ -31101,12 +27871,9 @@ async function runSelfTest() {
           path.basename(output),
           written.totals.entries
         ].join('|');
-      }),
-      want: '5|2|1|1|1|2|1|1|1|1|summary.json|5'
-    },
-    {
-      name: 'browserless log reader preserves utf8 and parse diagnostics across tiny chunks',
-      got: () => withTempDirForTest(async dir => {
+      }), '5|2|1|1|1|2|1|1|1|1|summary.json|5'),
+    deferredCase('browserless log reader preserves utf8 and parse diagnostics across tiny chunks',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'chunked.jsonl');
         fs.writeFileSync(file, [
           JSON.stringify({ at: '2026-07-14T00:00:00Z', type: '消息', detail: { text: '跨块读取' } }),
@@ -31123,12 +27890,9 @@ async function runSelfTest() {
           collected[1].type,
           /readFileSync/.test(readJsonlEntries.toString())
         ].join('|');
-      }),
-      want: '3|1:消息:跨块读取,2:parse-error:2,3:tail:|3|parse-error|false'
-    },
-    {
-      name: 'browserless action parity audit normalizes known decision cases',
-      got: () => withTempDirForTest(async dir => {
+      }), '3|1:消息:跨块读取,2:parse-error:2,3:tail:|3|parse-error|false'),
+    deferredCase('browserless action parity audit normalizes known decision cases',
+      () => withTempDirForTest(async dir => {
         const dayDir = path.join(dir, '2026-07-08');
         fs.mkdirSync(dayDir, { recursive: true });
         const write = (stream, entry) => {
@@ -31229,11 +27993,9 @@ async function runSelfTest() {
           snapshotActive?.classification?.key
         ].join('|');
       }),
-      want: 'false|10|6|2|2|true|1|-1|realtime|browserless-safety-exit|snapshot-coin-fallback|snapshot-active-threat-safety-exit'
-    },
-    {
-      name: 'browserless canary audit validates finish and forced stop evidence',
-      got: () => withTempDirForTest(async dir => {
+      'false|10|6|2|2|true|1|-1|realtime|browserless-safety-exit|snapshot-coin-fallback|snapshot-active-threat-safety-exit'),
+    deferredCase('browserless canary audit validates finish and forced stop evidence',
+      () => withTempDirForTest(async dir => {
         const dayDir = path.join(dir, '2026-07-08');
         fs.mkdirSync(dayDir, { recursive: true });
         const write = (stream, entry) => {
@@ -31536,11 +28298,9 @@ async function runSelfTest() {
           bootstrapOnly.failed.some(item => item.key === 'snapshot-safety')
         ].join('|');
       }),
-      want: 'true|0|true|1|0|false|true|true|1|false|true|true|1|true|1|false|true|false|true|false|true|1|false|true|1|read-only-20260715T010000000Z|true|read-only-20260715T010000000Z|1|0|false|true'
-    },
-    {
-      name: 'browserless canary parity audit summarizes exceptions and drift',
-      got: () => withTempDirForTest(async dir => {
+      'true|0|true|1|0|false|true|true|1|false|true|true|1|true|1|false|true|false|true|false|true|1|false|true|1|read-only-20260715T010000000Z|true|read-only-20260715T010000000Z|1|0|false|true'),
+    deferredCase('browserless canary parity audit summarizes exceptions and drift',
+      () => withTempDirForTest(async dir => {
         const write = (day, stream, entry) => {
           const dayDir = path.join(dir, day);
           fs.mkdirSync(dayDir, { recursive: true });
@@ -31670,12 +28430,9 @@ async function runSelfTest() {
           drift.counts.parityMovingOrFiringAfk,
           drift.counts.parityMissing
         ].join('|');
-      }),
-      want: 'profit-live-parity|true|4|0|1|0|0|1|1|false|true|true|true|1|1|1'
-    },
-    {
-      name: 'browserless target whitelist loads local fallback and remote override',
-      got: () => withTempDirForTest(async dir => {
+      }), 'profit-live-parity|true|4|0|1|0|0|1|1|false|true|true|true|1|1|1'),
+    deferredCase('browserless target whitelist loads local fallback and remote override',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'target-whitelist.json');
         fs.writeFileSync(file, JSON.stringify({ userIds: [77], names: ['Local Protected'] }));
         const whitelist = createBrowserlessTargetWhitelist({
@@ -31706,23 +28463,51 @@ async function runSelfTest() {
           summary.url.includes('secret-token'),
           summary.url.includes('[redacted]')
         ].join('|');
-      }),
-      want: 'true|2|1|1|remote-url|true|true|false|false|2|local-file|remote-url|false|true'
-    },
-    {
-      name: 'shipped browserless whitelist contains only the self user id',
-      got: (() => {
+      }), 'true|2|1|1|remote-url|true|true|false|false|2|local-file|remote-url|false|true'),
+    checkCase('shipped browserless whitelist contains only the self user id',
+      () => {
         const payload = JSON.parse(fs.readFileSync(path.join(__dirname, '../../config/target-whitelist.json'), 'utf8'));
         return [
           Array.isArray(payload.userIds) ? payload.userIds.join(',') : '',
           !Array.isArray(payload.names) || payload.names.length === 0
         ].join('|');
-      })(),
-      want: '28886|true'
-    },
-    {
-      name: 'browserless runner config parses env and cli overrides',
-      got: (() => {
+      }, '28886|true'),
+    checkCase('browserless runner config preserves aliases, option scope and ordered overrides',
+      () => {
+        const env = {
+          GRASP_RAT_BROWSERLESS_READONLY_PROBE_MS: '12345',
+          GRASP_RAT_BROWSERLESS_READ_ONLY_PROBE_MS: 'ignored',
+          GRASP_RAT_BROWSERLESS_LOGIN_POINT_RELOGIN_SHORTCUT: 'off',
+          GRASP_RAT_BROWSERLESS_WS_TRACE: 'yes',
+          GRASP_RAT_BROWSERLESS_INVULNERABLE_PROFIT_APPROACH_DISTANCE_CM: '185',
+          GRASP_RAT_BROWSERLESS_PLAYER_DROP_PICKUP_RADIUS_CM: 'not-a-number',
+          GRASP_RAT_BROWSERLESS_PROFIT_THRESHOLD_COINS_PER_10_STAMINA: '1.25',
+          GRASP_RAT_BROWSERLESS_LOGIN_POINT_X: '0',
+          GRASP_RAT_BROWSERLESS_TARGET_WHITELIST_URL: ''
+        };
+        const initial = parseBrowserlessRunnerArgs([], env);
+        assert.deepEqual([initial.readOnlyProbeMs, initial.loginPointReloginShortcutEnabled, initial.wsTraceEnabled,
+          initial.playerDropPickupRadiusCm, initial.invulnerableProfitApproachDistanceCm,
+          initial.profitThresholdCoinsPer10Stamina, initial.loginPointX, initial.loginPointY, initial.targetWhitelistUrl],
+        [12345, false, true, 185, 185, 1.25, 0, null, '']);
+        const config = parseBrowserlessRunnerArgs([
+          '--canary-profile', 'profit', '--read-only', '--combat-enabled', '--no-combat-enabled',
+          '--read-only-probe-ms', '54321', '--read-only-probe-ms', 'bad', '--snapshot-edge-interval-ms', '1',
+          '--action-settlement-recovery-max-ms', '99999', '--daily-reset-login-delay-ms', '-10',
+          '--daily-reset-exit-lead-ms', '900000', '--login-interval-ms', '0'
+        ], { ...env, GRASP_RAT_BROWSERLESS_WS_TRACE_ENABLED: 'off', GRASP_RAT_BROWSERLESS_PLAYER_DROP_PICKUP_RADIUS_CM: '190' });
+        assert.deepEqual([config.canaryProfile, config.readOnly, config.combatEnabled, config.wsTraceEnabled,
+          config.readOnlyProbeMs, config.snapshotEdgeIntervalMs, config.actionSettlementRecoveryMaxMs,
+          config.dailyResetLoginDelayMs, config.dailyResetExitLeadMs, config.loginIntervalMs,
+          config.playerDropPickupRadiusCm, config.invulnerableProfitApproachDistanceCm],
+        ['', true, false, false, 54321, 30000, 30000, 0, 600000, 60000, 190, 190]);
+        for (const flag of ['--combat-robust-dodge', '--combat-close-band-reserve', '--http-timeout-ms']) {
+          assert.throws(() => parseBrowserlessRunnerArgs([flag], {}), { message: `unknown argument: ${flag}` });
+        }
+        return true;
+      }, true),
+    checkCase('browserless runner config parses env and cli overrides',
+      () => {
         const config = parseBrowserlessRunnerArgs([
           '--once',
           '--live',
@@ -31882,12 +28667,10 @@ async function runSelfTest() {
           config.dataDir.endsWith('/tmp/grasp-rat-runner'),
           config.logDir.endsWith('/tmp/grasp-rat-browserless-logs')
         ].join('|');
-      })(),
-      want: 'true|false|false|combat-live|19999|cli-token|true|220|42|env-token|250|90000|90000|4|15000|3500|2250|4500|150|300|800|3|4500|90|4500|90|99000|175000|175000|45000|120000|123000|30000|7|90000|150000|250000|45000|31000|1200|800|0.6|300|7|600|true|true|4096|https://example.test/target-whitelist.json|true|1234|12|123|456|90|true|true'
-    },
-    {
-      name: 'browserless deployment files define service env and install surface',
-      got: (() => {
+      },
+      'true|false|false|combat-live|19999|cli-token|true|220|42|env-token|250|90000|90000|4|15000|3500|2250|4500|150|300|800|3|4500|90|4500|90|99000|175000|175000|45000|120000|123000|30000|7|90000|150000|250000|45000|31000|1200|800|0.6|300|7|600|true|true|4096|https://example.test/target-whitelist.json|true|1234|12|123|456|90|true|true'),
+    checkCase('browserless deployment files define service env and install surface',
+      () => {
         const unit = fs.readFileSync(path.join(__dirname, '../../deploy/browserless-runner.service'), 'utf8');
         const env = fs.readFileSync(path.join(__dirname, '../../deploy/browserless-runner.env.example'), 'utf8');
         const serviceInstaller = fs.readFileSync(path.join(__dirname, '../../scripts/install-browserless-runner-service.sh'), 'utf8');
@@ -31974,12 +28757,9 @@ async function runSelfTest() {
           releaseDeployer.includes('verify-browserless-runner-start.js'),
           releaseDeployer.includes('attempting immutable rollback')
         ].join('|');
-      })(),
-      want: Array(76).fill('true').join('|')
-    },
-    {
-      name: 'browserless immutable release verifier rejects manifest and file tampering',
-      got: () => withTempDirForTest(async dir => {
+      }, Array(76).fill('true').join('|')),
+    deferredCase('browserless immutable release verifier rejects manifest and file tampering',
+      () => withTempDirForTest(async dir => {
         const releaseDir = path.join(dir, 'cccccccccccc-dddddddddddd');
         fs.mkdirSync(releaseDir, { recursive: true });
         fs.writeFileSync(path.join(releaseDir, 'payload.txt'), 'immutable\n');
@@ -32076,12 +28856,9 @@ async function runSelfTest() {
         try { verifyBrowserlessRelease(finalDir); }
         catch (error) { previousTamperRejected = /digest mismatch|size mismatch/.test(error.message); }
         return [verified.ok, fileTamperRejected, manifestTamperRejected, previousVerified.ok, previousTamperRejected].join('|');
-      }),
-      want: 'true|true|true|true|true'
-    },
-    {
-      name: 'browserless runner-start verifier requires a post-restart matching revision',
-      got: () => withTempDirForTest(async dir => {
+      }), 'true|true|true|true|true'),
+    deferredCase('browserless runner-start verifier requires a post-restart matching revision',
+      () => withTempDirForTest(async dir => {
         const dayDir = path.join(dir, '2026-08-14');
         fs.mkdirSync(dayDir, { recursive: true });
         const logFile = path.join(dayDir, 'runner.jsonl');
@@ -32119,12 +28896,9 @@ async function runSelfTest() {
           mismatchRejected = /revision mismatch/.test(error.message);
         }
         return [verified.ok, verified.runnerStart.runtimeRevision, staleRejected, mismatchRejected].join('|');
-      }),
-      want: 'true|bbbbbbbbbbbb|true|true'
-    },
-    {
-      name: 'browserless deployment audit checks installed service evidence',
-      got: () => withTempDirForTest(async dir => {
+      }), 'true|bbbbbbbbbbbb|true|true'),
+    deferredCase('browserless deployment audit checks installed service evidence',
+      () => withTempDirForTest(async dir => {
         const appDir = path.join(dir, 'app');
         const releaseRoot = path.join(dir, 'immutable');
         const releasesDir = path.join(releaseRoot, 'releases');
@@ -32425,11 +29199,9 @@ async function runSelfTest() {
           wrongNodeAbi.failed.some(item => item.key === 'node-runtime-integrity')
         ].join('|');
       }),
-      want: 'true|0|true|0|true|0|false|true|false|true|false|true|false|true|true|false|true|false|true|false|true|false|true|false|true|true|false|true|false|true|false|true|false|true|false|true'
-    },
-    {
-      name: 'browserless acceptance report aggregates deployment canary and stop audits',
-      got: () => withTempDirForTest(async dir => {
+      'true|0|true|0|true|0|false|true|false|true|false|true|false|true|true|false|true|false|true|false|true|false|true|false|true|true|false|true|false|true|false|true|false|true|false|true'),
+    deferredCase('browserless acceptance report aggregates deployment canary and stop audits',
+      () => withTempDirForTest(async dir => {
         const dayDir = path.join(dir, 'logs', '2026-07-08');
         fs.mkdirSync(dayDir, { recursive: true });
         const write = (stream, entry) => {
@@ -32555,12 +29327,9 @@ async function runSelfTest() {
           paritySummary.includes('parityActions=1'),
           paritySummary.includes('knownTransportExceptions=1')
         ].join('|');
-      }),
-      want: 'true|4|0|any|true|true|true|true|false|canary:profit|true|true|true'
-    },
-    {
-      name: 'browserless runner config exposes trajectory coverage shadow and live modes',
-      got: (() => {
+      }), 'true|4|0|any|true|true|true|true|false|canary:profit|true|true|true'),
+    checkCase('browserless runner config exposes trajectory coverage shadow and live modes',
+      () => {
         const defaults = parseBrowserlessRunnerArgs([], {});
         const envConfig = parseBrowserlessRunnerArgs([], {
           GRASP_RAT_BROWSERLESS_COMBAT_TRAJECTORY_COVERAGE_MODE: 'live-single'
@@ -32578,12 +29347,9 @@ async function runSelfTest() {
           invalid.combatTrajectoryCoverageMode,
           publicConfig(envConfig).combatTrajectoryCoverageMode
         ].join('|');
-      })(),
-      want: 'live-single|live-single|off|live-single|live-single'
-    },
-    {
-      name: 'browserless combat remediation rollback flags expose env and cli values',
-      got: (() => {
+      }, 'live-single|live-single|off|live-single|live-single'),
+    checkCase('browserless combat remediation rollback flags expose env and cli values',
+      () => {
         const defaults = parseBrowserlessRunnerArgs([], {});
         const envConfig = parseBrowserlessRunnerArgs([], {
           GRASP_RAT_BROWSERLESS_COMBAT_ROBUST_DODGE_ENABLED: 'false',
@@ -32610,12 +29376,9 @@ async function runSelfTest() {
           exposed.combatCloseBandReserveEnabled,
           exposed.combatMovementStabilityEnabled
         ].join('|');
-      })(),
-      want: 'true|true|false|false|false|true|false|false|true|false|false|true'
-    },
-    {
-      name: 'browserless safe lane latch exposes the enabled default and opt-out controls',
-      got: (() => {
+      }, 'true|true|false|false|false|true|false|false|true|false|false|true'),
+    checkCase('browserless safe lane latch exposes the enabled default and opt-out controls',
+      () => {
         const defaults = parseBrowserlessRunnerArgs([], {});
         const envConfig = parseBrowserlessRunnerArgs([], {
           GRASP_RAT_BROWSERLESS_COMBAT_SAFE_LANE_LATCH_ENABLED: 'false'
@@ -32627,12 +29390,9 @@ async function runSelfTest() {
           cliConfig.combatSafeLaneLatchEnabled,
           publicConfig(defaults).combatSafeLaneLatchEnabled
         ].join('|');
-      })(),
-      want: 'true|false|false|true'
-    },
-    {
-      name: 'browserless runner config exposes dynamic profit threshold env cli and public values',
-      got: (() => {
+      }, 'true|false|false|true'),
+    checkCase('browserless runner config exposes dynamic profit threshold env cli and public values',
+      () => {
         const defaultConfig = parseBrowserlessRunnerArgs([], {});
         const envConfig = parseBrowserlessRunnerArgs([], {
           GRASP_RAT_BROWSERLESS_DYNAMIC_PROFIT_THRESHOLD_ENABLED: 'false',
@@ -32658,12 +29418,9 @@ async function runSelfTest() {
           exposed.profitThresholdHourlyStaminaLimit,
           exposed.profitThresholdResetReserveMs
         ].join('|');
-      })(),
-      want: '1000|false|2|2500|1800000|true|1.5|2800|900000'
-    },
-    {
-      name: 'browserless frame gap safety defaults to strictly over two seconds',
-      got: (() => {
+      }, '1000|false|2|2500|1800000|true|1.5|2800|900000'),
+    checkCase('browserless frame gap safety defaults to strictly over two seconds',
+      () => {
         const defaultConfig = parseBrowserlessRunnerArgs([], {});
         const envConfig = parseBrowserlessRunnerArgs([], {
           GRASP_RAT_BROWSERLESS_FRAME_GAP_ALERT_MS: '2500',
@@ -32692,12 +29449,9 @@ async function runSelfTest() {
           overBoundary.reason,
           overBoundary.detail.frameGapAlertMs
         ].join('|');
-      })(),
-      want: '2000|2000|2500|1000|1500|3000|safe|frame-gap|2000'
-    },
-    {
-      name: 'browserless dangerous leave hedge remains configurable',
-      got: (() => {
+      }, '2000|2000|2500|1000|1500|3000|safe|frame-gap|2000'),
+    checkCase('browserless dangerous leave hedge remains configurable',
+      () => {
         const defaults = parseBrowserlessRunnerArgs([], {});
         const configured = parseBrowserlessRunnerArgs([], {
           GRASP_RAT_BROWSERLESS_LEAVE_DANGER_HEDGE_MS: '275'
@@ -32708,12 +29462,9 @@ async function runSelfTest() {
           configured.leaveDangerHedgeMs,
           exposed.leaveDangerHedgeMs
         ].join('|');
-      })(),
-      want: '350|275|275'
-    },
-    {
-      name: 'browserless runner config exposes single coin bait env and public values',
-      got: (() => {
+      }, '350|275|275'),
+    checkCase('browserless runner config exposes single coin bait env and public values',
+      () => {
         const defaultConfig = parseBrowserlessRunnerArgs([], {});
         const envConfig = parseBrowserlessRunnerArgs([], {
           GRASP_RAT_BROWSERLESS_SINGLE_COIN_BAIT_ENABLED: 'false',
@@ -32732,12 +29483,9 @@ async function runSelfTest() {
           envConfig.browserlessOutsideCenterIdleExitMs,
           exposed.browserlessOutsideCenterIdleExitMs
         ].join('|');
-      })(),
-      want: 'true|1000|false|750|false|750|180000|175000|175000'
-    },
-    {
-      name: 'browserless runner config maps canary profiles without enabling combat',
-      got: (() => {
+      }, 'true|1000|false|750|false|750|180000|175000|175000'),
+    checkCase('browserless runner config maps canary profiles without enabling combat',
+      () => {
         const envProfile = parseBrowserlessRunnerArgs([], {
           GRASP_RAT_BROWSERLESS_CANARY_PROFILE: 'profit'
         });
@@ -32760,12 +29508,9 @@ async function runSelfTest() {
           override.controlMode,
           /unsupported canary profile/.test(badProfile)
         ].join('|');
-      })(),
-      want: 'profit|non-combat-profit|false|combat-live|combat-live|false||movement-only|true'
-    },
-    {
-      name: 'browserless runner config treats empty numeric env as unset',
-      got: (() => {
+      }, 'profit|non-combat-profit|false|combat-live|combat-live|false||movement-only|true'),
+    checkCase('browserless runner config treats empty numeric env as unset',
+      () => {
         const config = parseBrowserlessRunnerArgs([], {
           GRASP_RAT_BROWSERLESS_LOGIN_POINT_X: '',
           GRASP_RAT_BROWSERLESS_LOGIN_POINT_Y: '',
@@ -32778,12 +29523,9 @@ async function runSelfTest() {
           config.statusPort,
           config.logRetentionDays
         ].join('|');
-      })(),
-      want: 'true|true|18767|2'
-    },
-    {
-      name: 'browserless HP-drop bullet attribution distinguishes matched false-negative and unmatched hits',
-      got: (() => {
+      }, 'true|true|18767|2'),
+    checkCase('browserless HP-drop bullet attribution distinguishes matched false-negative and unmatched hits',
+      () => {
         const baseRisk = predictedHit => ({
           bulletObservations: [{
             id: 'bullet-1',
@@ -32850,12 +29592,9 @@ async function runSelfTest() {
           matchedState.combatHitAttributionSummary.matchedHit,
           unmatchedState.combatHitAttributionSummary.unmatchedHit
         ].join('|');
-      })(),
-      want: 'predicted-safe-false-negative|bullet-1|vel-7|4|true|23|matched-hit|true|unmatched-hit||1|1|1'
-    },
-    {
-      name: 'engaged target exit hp weights by attributed damage and falls back to the mean without it',
-      got: (() => {
+      }, 'predicted-safe-false-negative|bullet-1|vel-7|4|true|23|matched-hit|true|unmatched-hit||1|1|1'),
+    checkCase('engaged target exit hp weights by attributed damage and falls back to the mean without it',
+      () => {
         // The 2026-09-01 00:06 fight: mango at 55HP dealt most of the 21 damage
         // while the 97HP harasser dealt little. The arithmetic mean of 76 against
         // self 52 cleared the 20-point disadvantage gap; the damage-weighted read
@@ -32922,19 +29661,17 @@ async function runSelfTest() {
           Object.keys(unattributedOwner.browserlessAttackerDamage || {}).length,
           Object.keys(capState.browserlessAttackerDamage || {}).length
         ].join('|');
-      })(),
-      want: [
+      },
+      [
         'engaged-target-damage-weighted', 65, 76, 2, 'none', 'clear-hp-gap',
         'engaged-target-average', 76,
         'engaged-target-average', 76,
         'engaged-target-average', 76,
         'engaged-target-damage-weighted', true, 'clear-hp-gap',
         0, 16
-      ].join('|')
-    },
-    {
-      name: 'browserless runner config accepts source IP binding',
-      got: (() => {
+      ].join('|')),
+    checkCase('browserless runner config accepts source IP binding',
+      () => {
         const defaults = parseBrowserlessRunnerArgs([], {});
         const envConfig = parseBrowserlessRunnerArgs([], {
           GRASP_RAT_BROWSERLESS_SOURCE_IP: '10.0.0.101',
@@ -32970,12 +29707,9 @@ async function runSelfTest() {
           invalidEnvRejected,
           invalidCliRejected
         ].join('|');
-      })(),
-      want: 'enp0s6|10.0.0.101|10.0.0.101,10.0.0.145|enp0s6|10.0.0.145|10.0.0.145,10.0.0.20|enp0s6|enp0s6|true|true'
-    },
-    {
-      name: 'browserless source IP controller keeps persisted selection',
-      got: () => withTempDirForTest(async dir => {
+      }, 'enp0s6|10.0.0.101|10.0.0.101,10.0.0.145|enp0s6|10.0.0.145|10.0.0.145,10.0.0.20|enp0s6|enp0s6|true|true'),
+    deferredCase('browserless source IP controller keeps persisted selection',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         updateBrowserlessStateFile(stateFile, {
           network: {
@@ -32998,12 +29732,9 @@ async function runSelfTest() {
           state.network.sourceIp,
           state.network.sourceIps.join(',')
         ].join('|');
-      }),
-      want: '10.0.0.145|10.0.0.101,10.0.0.145|10.0.0.145|10.0.0.101,10.0.0.145'
-    },
-    {
-      name: 'browserless source IP controller leaves empty config unbound',
-      got: () => withTempDirForTest(async dir => {
+      }), '10.0.0.145|10.0.0.101,10.0.0.145|10.0.0.145|10.0.0.101,10.0.0.145'),
+    deferredCase('browserless source IP controller leaves empty config unbound',
+      () => withTempDirForTest(async dir => {
         const controller = createSourceIpController({
           config: {
             gameOrigin: 'https://grasp-rat-game.h-e.top',
@@ -33017,12 +29748,9 @@ async function runSelfTest() {
           controller.currentSourceIp(),
           controller.sourceIps().length
         ].join('|');
-      }),
-      want: '|0'
-    },
-    {
-      name: 'browserless source IP controller returns 403 without probing or switching',
-      got: () => withTempDirForTest(async dir => {
+      }), '|0'),
+    deferredCase('browserless source IP controller returns 403 without probing or switching',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const calls = [];
         const controller = createSourceIpController({
@@ -33050,12 +29778,9 @@ async function runSelfTest() {
           controller.currentSourceIp(),
           calls.join(',')
         ].join('|');
-      }),
-      want: '403|10.0.0.101|10.0.0.101:/target'
-    },
-    {
-      name: 'browserless source IP controller keeps IP after a 403',
-      got: () => withTempDirForTest(async dir => {
+      }), '403|10.0.0.101|10.0.0.101:/target'),
+    deferredCase('browserless source IP controller keeps IP after a 403',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const controller = createSourceIpController({
           config: {
@@ -33079,12 +29804,9 @@ async function runSelfTest() {
           controller.currentSourceIp(),
           controller.sourceIps().length
         ].join('|');
-      }),
-      want: '403|10.0.0.101|2'
-    },
-    {
-      name: 'browserless source IP controller uses one source IP for ws 403',
-      got: () => withTempDirForTest(async dir => {
+      }), '403|10.0.0.101|2'),
+    deferredCase('browserless source IP controller uses one source IP for ws 403',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const opened = [];
         const businessErrors = [];
@@ -33122,12 +29844,9 @@ async function runSelfTest() {
           error?.connectionFailure?.type || '',
           businessErrors.length
         ].join('|');
-      }),
-      want: '10.0.0.101|10.0.0.101||1'
-    },
-    {
-      name: 'browserless source IP controller stops websocket Challenge without probing',
-      got: () => withTempDirForTest(async dir => {
+      }), '10.0.0.101|10.0.0.101||1'),
+    deferredCase('browserless source IP controller stops websocket Challenge without probing',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const opened = [];
         const probes = [];
@@ -33171,12 +29890,9 @@ async function runSelfTest() {
           error?.connectionFailure?.source || '',
           error?.connectionFailure?.cfRay || ''
         ].join('|');
-      }),
-      want: '10.0.0.101|0|10.0.0.101|cloudflare-challenge|ws-response|challenge-ray'
-    },
-    {
-      name: 'browserless source IP controller keeps non-403 websocket error local',
-      got: () => withTempDirForTest(async dir => {
+      }), '10.0.0.101|0|10.0.0.101|cloudflare-challenge|ws-response|challenge-ray'),
+    deferredCase('browserless source IP controller keeps non-403 websocket error local',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const opened = [];
         const probes = [];
@@ -33212,12 +29928,9 @@ async function runSelfTest() {
           error?.connectionFailure?.type || '',
           error?.message || ''
         ].join('|');
-      }),
-      want: '10.0.0.101|0|10.0.0.101||socket protocol error'
-    },
-    {
-      name: 'browserless source IP controller does not retry ws 403 on another IP',
-      got: () => withTempDirForTest(async dir => {
+      }), '10.0.0.101|0|10.0.0.101||socket protocol error'),
+    deferredCase('browserless source IP controller does not retry ws 403 on another IP',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const opened = [];
         const businessErrors = [];
@@ -33269,12 +29982,9 @@ async function runSelfTest() {
           Boolean(state.network.sourceIp),
           state.network.sourceIps.length
         ].join('|');
-      }),
-      want: '10.0.0.101,10.0.0.101|10.0.0.101|2|1|1|true|2'
-    },
-    {
-      name: 'browserless source IP controller stops websocket retries when connect is aborted',
-      got: () => withTempDirForTest(async dir => {
+      }), '10.0.0.101,10.0.0.101|10.0.0.101|2|1|1|true|2'),
+    deferredCase('browserless source IP controller stops websocket retries when connect is aborted',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const attempted = [];
         const businessErrors = [];
@@ -33315,12 +30025,9 @@ async function runSelfTest() {
           businessErrors.length,
           error?.attempts?.length || 0
         ].join('|');
-      }),
-      want: 'true|10.0.0.101|10.0.0.101|0|1'
-    },
-    {
-      name: 'browserless source IP controller keeps the configured IP across retries',
-      got: () => withTempDirForTest(async dir => {
+      }), 'true|10.0.0.101|10.0.0.101|0|1'),
+    deferredCase('browserless source IP controller keeps the configured IP across retries',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const opened = [];
         const controller = createSourceIpController({
@@ -33344,12 +30051,9 @@ async function runSelfTest() {
           opened.join(','),
           controller.currentSourceIp()
         ].join('|');
-      }),
-      want: 'true|true|10.0.0.145,10.0.0.145|10.0.0.145'
-    },
-    {
-      name: 'browserless source IP controller reports one final websocket error per attempt',
-      got: () => withTempDirForTest(async dir => {
+      }), 'true|true|10.0.0.145,10.0.0.145|10.0.0.145'),
+    deferredCase('browserless source IP controller reports one final websocket error per attempt',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const opened = [];
         const businessErrors = [];
@@ -33402,12 +30106,9 @@ async function runSelfTest() {
           quarantinedError?.connectionFailure?.source,
           state.network.sourceIps.length
         ].join('|');
-      }),
-      want: '10.0.0.145,10.0.0.145|1|2|true|1||||1|||2'
-    },
-    {
-      name: 'browserless hedged leave 403 does not trigger source IP switching',
-      got: () => withTempDirForTest(async dir => {
+      }), '10.0.0.145,10.0.0.145|1|2|true|1||||1|||2'),
+    deferredCase('browserless hedged leave 403 does not trigger source IP switching',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         let requestCount = 0;
         let probeCount = 0;
@@ -33470,12 +30171,9 @@ async function runSelfTest() {
           Boolean(state.network.sourceIp),
           result.attempts.map(item => `${item.status}:${item.ok}`).sort().join(',')
         ].join('|');
-      }),
-      want: 'true|2|0|10.0.0.101|true|200:true,403:false'
-    },
-    {
-      name: 'browserless leave switches IP after a full current-IP failure and confirms on the next IP',
-      got: () => withTempDirForTest(async dir => {
+      }), 'true|2|0|10.0.0.101|true|200:true,403:false'),
+    deferredCase('browserless leave switches IP after a full current-IP failure and confirms on the next IP',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const requests = [];
         const switches = [];
@@ -33520,12 +30218,9 @@ async function runSelfTest() {
           controller.currentSourceIp(),
           state.network.lastSelectionReason
         ].join('|');
-      }),
-      want: 'true|10.0.0.101,10.0.0.145|2|1|10.0.0.101>10.0.0.145|10.0.0.145|leave-failed-source-ip-switch'
-    },
-    {
-      name: 'browserless leave caps source IP switching at two attempts',
-      got: () => withTempDirForTest(async dir => {
+      }), 'true|10.0.0.101,10.0.0.145|2|1|10.0.0.101>10.0.0.145|10.0.0.145|leave-failed-source-ip-switch'),
+    deferredCase('browserless leave caps source IP switching at two attempts',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const requests = [];
         const switches = [];
@@ -33569,11 +30264,9 @@ async function runSelfTest() {
           state.network.lastSelectionReason
         ].join('|');
       }),
-      want: 'false|10.0.0.101,10.0.0.145,10.0.0.20|3|2|10.0.0.101>10.0.0.145,10.0.0.145>10.0.0.20|10.0.0.20|10.0.0.20|leave-failed-source-ip-switch'
-    },
-    {
-      name: 'browserless preflight lifecycle ignores the legacy pool and bounds verified leave to three IPs',
-      got: () => withTempDirForTest(async dir => {
+      'false|10.0.0.101,10.0.0.145,10.0.0.20|3|2|10.0.0.101>10.0.0.145,10.0.0.145>10.0.0.20|10.0.0.20|10.0.0.20|leave-failed-source-ip-switch'),
+    deferredCase('browserless preflight lifecycle ignores the legacy pool and bounds verified leave to three IPs',
+      () => withTempDirForTest(async dir => {
         const stateFile = path.join(dir, 'state.json');
         const requests = [];
         updateBrowserlessStateFile(stateFile, {
@@ -33616,12 +30309,9 @@ async function runSelfTest() {
           afterClear.network.lifecycleSourceIps.length,
           afterClear.network.sourceIps.length
         ].join('|');
-      }),
-      want: '0|true|10.0.0.101,10.0.0.102,10.0.0.103|false|false|0|0'
-    },
-    {
-      name: 'browserless runner loop plan retries non-explicit failures',
-      got: (() => {
+      }), '0|true|10.0.0.101,10.0.0.102,10.0.0.103|false|false|0|0'),
+    checkCase('browserless runner loop plan retries non-explicit failures',
+      () => {
         const config = { once: false, loopDelayMs: 1234 };
         const activeThreat = browserlessLoopPlan({
           ok: false,
@@ -33862,12 +30552,10 @@ async function runSelfTest() {
           connectTimeout.reason,
           connectTimeout.delayMs
         ].join('|');
-      })(),
-      want: 'true|1234|true|stamina-budget-coin-leave|1800000|true|stamina-exhausted-leave|600000|true|injury-leave|1234|true|pursuit-leave|1234|true|combat-hp-disadvantage-leave|1234|true|ws-closed|1000|true|action-settlement-stalled|1000|true|false|false|true|ws-closed|1000|false|true|true|false|cloudflare-challenge|0||ws-response|true|ws-auth-blocked-self-present|1000|true|60000|true|in-game-snapshot-safety-retry|1000|true|ws-connect-timeout|1000'
-    },
-    {
-      name: 'browserless runner treats combat stall and low-hp recovery threat as normal confirmed exits',
-      got: (() => {
+      },
+      'true|1234|true|stamina-budget-coin-leave|1800000|true|stamina-exhausted-leave|600000|true|injury-leave|1234|true|pursuit-leave|1234|true|combat-hp-disadvantage-leave|1234|true|ws-closed|1000|true|action-settlement-stalled|1000|true|false|false|true|ws-closed|1000|false|true|true|false|cloudflare-challenge|0||ws-response|true|ws-auth-blocked-self-present|1000|true|60000|true|in-game-snapshot-safety-retry|1000|true|ws-connect-timeout|1000'),
+    checkCase('browserless runner treats combat stall and low-hp recovery threat as normal confirmed exits',
+      () => {
         const config = { once: false, loopDelayMs: 1234 };
         const combatStallResult = {
           ok: false,
@@ -33898,12 +30586,9 @@ async function runSelfTest() {
           recoveryThreat.reason,
           recoveryThreat.delayMs
         ].join('|');
-      })(),
-      want: 'true|combat-action-settlement-stalled|1234|false|true|recovery-low-hp-active-threat-leave|1234'
-    },
-    {
-      name: 'browserless runner preserves one online session across movement stall reconnect',
-      got: () => withTempDirForTest(async dir => {
+      }, 'true|combat-action-settlement-stalled|1234|false|true|recovery-low-hp-active-threat-leave|1234'),
+    deferredCase('browserless runner preserves one online session across movement stall reconnect',
+      () => withTempDirForTest(async dir => {
         const enteredAtMs = Date.parse('2026-07-14T16:17:52.114Z');
         let t = enteredAtMs + 10000;
         let calls = 0;
@@ -34016,12 +30701,9 @@ async function runSelfTest() {
           stored.stats.currentSession.staminaSpentMs,
           stored.stats.lastExit.reason
         ].join('|');
-      }),
-      want: 'explicit-stop|2|0|1|2026-07-14T16:17:52.114Z|10000|500|explicit-stop'
-    },
-    {
-      name: 'browserless runner preserves stamina exhausted wait after no-self leave',
-      got: (() => {
+      }), 'explicit-stop|2|0|1|2026-07-14T16:17:52.114Z|10000|500|explicit-stop'),
+    checkCase('browserless runner preserves stamina exhausted wait after no-self leave',
+      () => {
         const plan = browserlessLoopPlan({
           ok: false,
           canary: {
@@ -34055,12 +30737,9 @@ async function runSelfTest() {
           plan.staminaExhausted.exhausted.join(','),
           plan.staminaExhausted.remaining1d
         ].join('|');
-      })(),
-      want: 'true|stamina-exhausted-leave|true|2820000|2026-07-10T16:00:00.000Z|1d|31'
-    },
-    {
-      name: 'browserless runner does not infer a 1d stamina hold during the utc8 first hour',
-      got: (() => {
+      }, 'true|stamina-exhausted-leave|true|2820000|2026-07-10T16:00:00.000Z|1d|31'),
+    checkCase('browserless runner does not infer a 1d stamina hold during the utc8 first hour',
+      () => {
         const plan = browserlessLoopPlan({
           ok: false,
           canary: {
@@ -34090,12 +30769,9 @@ async function runSelfTest() {
           plan.staminaExhausted === undefined,
           plan.forceExitReason === undefined
         ].join('|');
-      })(),
-      want: 'true|no-self|1234|true|true'
-    },
-    {
-      name: 'browserless runner defaults the utc8 daily first login to 00:00:00',
-      got: (() => {
+      }, 'true|no-self|1234|true|true'),
+    checkCase('browserless runner defaults the utc8 daily first login to 00:00:00',
+      () => {
         const defaultReady = browserlessDailyFirstLoginDelayPlan({
           stats: {
             today: { day: '2026-07-14', sessionCount: 7 },
@@ -34136,12 +30812,9 @@ async function runSelfTest() {
           alreadyLogged === null,
           alreadyOnline === null
         ].join('|');
-      })(),
-      want: 'true|0|daily-first-login-delay|20000|2026-07-14T16:00:30.000Z|true|true|true'
-    },
-    {
-      name: 'browserless runner schedules the daily reset exit and reserves the post-reset login instant',
-      got: (() => {
+      }, 'true|0|daily-first-login-delay|20000|2026-07-14T16:00:30.000Z|true|true|true'),
+    checkCase('browserless runner schedules the daily reset exit and reserves the post-reset login instant',
+      () => {
         const config = {
           dailyResetExitLeadMs: 10000,
           dailyResetLoginDelayMs: 10000,
@@ -34182,12 +30855,10 @@ async function runSelfTest() {
           new Date(nextEntryAfterEntry).toISOString(),
           browserlessDailyResetNextEntryMs({ ...config, dailyResetExitLeadMs: 0 }, Date.parse('2026-07-14T15:56:00.000Z')) === 0
         ].join('|');
-      })(),
-      want: '0|0|2026-07-14T16:00:10.000Z|2026-07-14T16:00:10.000Z|2026-07-14T16:00:10.000Z|0|0|2026-07-14T15:59:50.000Z|daily-reset-login-reserve|15000|2026-07-14T16:00:10.000Z|true|true|2026-07-14T16:00:10.000Z|2026-07-14T16:00:10.000Z|2026-07-15T16:00:10.000Z|true'
-    },
-    {
-      name: 'browserless login interval does not span the UTC+8 day boundary',
-      got: (() => {
+      },
+      '0|0|2026-07-14T16:00:10.000Z|2026-07-14T16:00:10.000Z|2026-07-14T16:00:10.000Z|0|0|2026-07-14T15:59:50.000Z|daily-reset-login-reserve|15000|2026-07-14T16:00:10.000Z|true|true|2026-07-14T16:00:10.000Z|2026-07-14T16:00:10.000Z|2026-07-15T16:00:10.000Z|true'),
+    checkCase('browserless login interval does not span the UTC+8 day boundary',
+      () => {
         const config = { loginIntervalMs: 60000 };
         const state = (lastLoginAt, runner = {}) => ({
           runner: { lastLoginAt, ...runner },
@@ -34260,12 +30931,10 @@ async function runSelfTest() {
           crossDayTransportBackoff.reason,
           crossDayTransportBackoff.delayMs
         ].join('|');
-      })(),
-      want: 'login-interval|30000|login-interval|54885|true|true|true|true|server-entry-interval|55000|login-transport-backoff|30000'
-    },
-    {
-      name: 'browserless runner waits for the reserved reset entry after the daily reset leave',
-      got: (() => {
+      },
+      'login-interval|30000|login-interval|54885|true|true|true|true|server-entry-interval|55000|login-transport-backoff|30000'),
+    checkCase('browserless runner waits for the reserved reset entry after the daily reset leave',
+      () => {
         const config = {
           once: false,
           loopDelayMs: 30000,
@@ -34294,12 +30963,10 @@ async function runSelfTest() {
           afterEntry.delayMs,
           afterEntry.notBeforeAt === undefined
         ].join('|');
-      })(),
-      want: 'true|daily-reset-leave|18500|2026-07-14T16:00:10.000Z|true|daily-reset-leave|daily-reset-leave|1000|true'
-    },
-    {
-      name: 'browserless daily reset exit is a hard gate inside the lead window only',
-      got: (() => {
+      },
+      'true|daily-reset-leave|18500|2026-07-14T16:00:10.000Z|true|daily-reset-leave|daily-reset-leave|1000|true'),
+    checkCase('browserless daily reset exit is a hard gate inside the lead window only',
+      () => {
         const self = { user_id: 7, x: 0, y: 0, hp: 100 };
         const leadWindow = Date.parse('2026-07-14T15:59:55.000Z');
         const beforeWindow = Date.parse('2026-07-14T15:59:00.000Z');
@@ -34328,12 +30995,9 @@ async function runSelfTest() {
           disabled === null,
           missingSelf === null
         ].join('|');
-      })(),
-      want: 'leave|safety|daily-reset-leave|true|true|5000|2026-07-14T16:00:00.000Z|true|true|true'
-    },
-    {
-      name: 'browserless runner plumbs the configured daily reset exit lead into the decision options',
-      got: (() => {
+      }, 'leave|safety|daily-reset-leave|true|true|5000|2026-07-14T16:00:00.000Z|true|true|true'),
+    checkCase('browserless runner plumbs the configured daily reset exit lead into the decision options',
+      () => {
         const defaults = parseBrowserlessRunnerArgs([
           '--live',
           '--user-id',
@@ -34382,13 +31046,9 @@ async function runSelfTest() {
           buildBrowserlessRuntimeDefaults(overridden).dailyResetExitLeadMs,
           browserDefaults.dailyResetExitLeadMs
         ].join('|');
-      })(),
-      want: '10000|10000|17500|2500|4000|10000|17500|0'
-    },
-
-    {
-      name: 'browserless compact status migrates stale daily stamina reconnect display to 00:00:00',
-      got: (() => {
+      }, '10000|10000|17500|2500|4000|10000|17500|0'),
+    checkCase('browserless compact status migrates stale daily stamina reconnect display to 00:00:00',
+      () => {
         const waiting = buildCompactBrowserlessStatus({
           updatedAt: '2026-07-14T15:13:00.000Z',
           runner: {
@@ -34423,12 +31083,9 @@ async function runSelfTest() {
           noCooldown.stats.offline.nextReconnectAt,
           noCooldown.stats.offline.reconnectRemainingMs ?? 'null'
         ].join('|');
-      })(),
-      want: '2026-07-14T16:00:00.000Z|50000||null'
-    },
-    {
-      name: 'browserless runner resumes persisted reconnect wait after restart',
-      got: () => withTempDirForTest(async dir => {
+      }, '2026-07-14T16:00:00.000Z|50000||null'),
+    deferredCase('browserless runner resumes persisted reconnect wait after restart',
+      () => withTempDirForTest(async dir => {
         let t = Date.parse('2026-07-11T03:45:54.610Z');
         let calls = 0;
         let sleptMs = 0;
@@ -34525,12 +31182,9 @@ async function runSelfTest() {
           /runner-persisted-loop-wait/.test(text),
           text.indexOf('runner-persisted-loop-wait') < text.indexOf('runner-loop-stop')
         ].join('|');
-      }),
-      want: 'explicit-stop|1|570792|stamina-budget-coin-leave|570792||false||false|true|true'
-    },
-    {
-      name: 'browserless runner preserves online session across persisted movement stall wait',
-      got: () => withTempDirForTest(async dir => {
+      }), 'explicit-stop|1|570792|stamina-budget-coin-leave|570792||false||false|true|true'),
+    deferredCase('browserless runner preserves online session across persisted movement stall wait',
+      () => withTempDirForTest(async dir => {
         const enteredAtMs = Date.parse('2026-07-14T16:18:00.000Z');
         let t = enteredAtMs + 2500;
         let calls = 0;
@@ -34629,12 +31283,12 @@ async function runSelfTest() {
           stored.stats.currentSession.staminaSpentMs,
           stored.stats.lastExit.reason
         ].join('|');
-      }),
-      want: 'explicit-stop|1|1|500|1|3000|500|explicit-stop'
-    },
-    {
-      name: 'browserless runner migrates restart drain overlay back to explicit stamina deadline',
-      got: () => withTempDirForTest(async dir => {
+      }), 'explicit-stop|1|1|500|1|3000|500|explicit-stop'),
+    // The persisted stamina deadline still says 16:00:00, but the wake itself is
+    // pushed to the reserved reset entry instant (16:00:10), so the runner never
+    // starts a session in the seconds the server spends rolling the day over.
+    deferredCase('browserless runner migrates restart drain overlay back to explicit stamina deadline',
+      () => withTempDirForTest(async dir => {
         let t = Date.parse('2026-07-12T15:59:10.000Z');
         let precheckCalls = 0;
         let canaryOptions = null;
@@ -34742,14 +31396,9 @@ async function runSelfTest() {
           }, Date.parse('2026-07-12T16:00:10.000Z'))
         ].join('|');
       }),
-      // The persisted stamina deadline still says 16:00:00, but the wake itself is
-      // pushed to the reserved reset entry instant (16:00:10), so the runner never
-      // starts a session in the seconds the server spends rolling the day over.
-      want: 'explicit-stop|0|60000|stamina-exhausted-leave|true|stamina-reset|stamina-exhausted-leave|2026-07-12T16:00:00.000Z|false|daily-first-login-invulnerability|true'
-    },
-    {
-      name: 'browserless restart drain interrupts an in-process explicit stamina wait',
-      got: () => withTempDirForTest(async dir => {
+      'explicit-stop|0|60000|stamina-exhausted-leave|true|stamina-reset|stamina-exhausted-leave|2026-07-12T16:00:00.000Z|false|daily-first-login-invulnerability|true'),
+    deferredCase('browserless restart drain interrupts an in-process explicit stamina wait',
+      () => withTempDirForTest(async dir => {
         // Away from the reserved reset-entry window so this case keeps covering
         // the plain drain-versus-explicit-stamina-wait interruption.
         const initialTime = Date.parse('2026-07-12T14:00:00.000Z');
@@ -34831,12 +31480,9 @@ async function runSelfTest() {
           stored.runner.gameplayDeadline?.reason,
           stored.runner.processStop?.reason
         ].join('|');
-      }),
-      want: 'restart-drain-ready|1|0|1|true|restart-drain-ready|stamina-exhausted-leave|restart-drain'
-    },
-    {
-      name: 'browserless restart drain interrupts the reserved daily reset entry wait',
-      got: () => withTempDirForTest(async dir => {
+      }), 'restart-drain-ready|1|0|1|true|restart-drain-ready|stamina-exhausted-leave|restart-drain'),
+    deferredCase('browserless restart drain interrupts the reserved daily reset entry wait',
+      () => withTempDirForTest(async dir => {
         // After the scheduled leave instant (23:59:50 CST), so the reserved entry
         // hold is what the drain has to interrupt.
         const initialTime = Date.parse('2026-07-12T15:59:55.000Z');
@@ -34909,12 +31555,9 @@ async function runSelfTest() {
           stored.runner.gameplayDeadline?.reason,
           stored.runner.processStop?.reason
         ].join('|');
-      }),
-      want: 'restart-drain-ready|0|0|1|15000|true|restart-drain-ready|daily-reset-login-reserve|restart-drain'
-    },
-    {
-      name: 'browserless runner pulls a pre-reset stamina nap forward to the reserved reset entry',
-      got: () => withTempDirForTest(async dir => {
+      }), 'restart-drain-ready|0|0|1|15000|true|restart-drain-ready|daily-reset-login-reserve|restart-drain'),
+    deferredCase('browserless runner pulls a pre-reset stamina nap forward to the reserved reset entry',
+      () => withTempDirForTest(async dir => {
         const initialTime = Date.parse('2026-07-12T15:56:00.000Z');
         let t = initialTime;
         let canaryCalls = 0;
@@ -34983,12 +31626,9 @@ async function runSelfTest() {
           new Date(initialTime + sleptMs).toISOString(),
           t === initialTime
         ].join('|');
-      }),
-      want: 'explicit-stop|2|250000|2026-07-12T16:00:10.000Z|false'
-    },
-    {
-      name: 'browserless runner prepares login point safety during reconnect wait',
-      got: () => withTempDirForTest(async dir => {
+      }), 'explicit-stop|2|250000|2026-07-12T16:00:10.000Z|false'),
+    deferredCase('browserless runner prepares login point safety during reconnect wait',
+      () => withTempDirForTest(async dir => {
         let t = Date.parse('2026-07-12T17:00:00.000Z');
         let canaryCalls = 0;
         let precheckCalls = 0;
@@ -35063,12 +31703,9 @@ async function runSelfTest() {
           reusedReason,
           preLoginSafetyLeadMs(config)
         ].join('|');
-      }),
-      want: 'explicit-stop|2|1|60000|safe|0'
-    },
-    {
-      name: 'browserless runner immediately checks a new snapshot after confirmed leave',
-      got: () => withTempDirForTest(async dir => {
+      }), 'explicit-stop|2|1|60000|safe|0'),
+    deferredCase('browserless runner immediately checks a new snapshot after confirmed leave',
+      () => withTempDirForTest(async dir => {
         let t = Date.parse('2026-07-12T17:00:00.000Z');
         let canaryCalls = 0;
         let precheckCalls = 0;
@@ -35178,11 +31815,9 @@ async function runSelfTest() {
           /\"tick\":300/.test(text)
         ].join('|');
       }),
-      want: 'explicit-stop|2|1|0|next-login-point-pending-snapshot-safety|combat-trade-disadvantage-leave|true|true|true|true'
-    },
-    {
-      name: 'browserless runner does not resume from stale self after confirmed leave',
-      got: () => withTempDirForTest(async dir => {
+      'explicit-stop|2|1|0|next-login-point-pending-snapshot-safety|combat-trade-disadvantage-leave|true|true|true|true'),
+    deferredCase('browserless runner does not resume from stale self after confirmed leave',
+      () => withTempDirForTest(async dir => {
         let t = Date.parse('2026-07-12T17:00:00.000Z');
         let canaryCalls = 0;
         let precheckCalls = 0;
@@ -35274,12 +31909,9 @@ async function runSelfTest() {
           /runner-loop-wait-self-present-resume/.test(text),
           /stale-confirmed-leave-snapshot-tick/.test(text)
         ].join('|');
-      }),
-      want: 'explicit-stop|2|1|0|stale-confirmed-leave-snapshot-tick|false|true'
-    },
-    {
-      name: 'browserless runner does not probe self during persisted explicit stamina cooldown',
-      got: () => withTempDirForTest(async dir => {
+      }), 'explicit-stop|2|1|0|stale-confirmed-leave-snapshot-tick|false|true'),
+    deferredCase('browserless runner does not probe self during persisted explicit stamina cooldown',
+      () => withTempDirForTest(async dir => {
         let t = Date.parse('2026-07-11T03:45:54.610Z');
         let calls = 0;
         let precheckCalls = 0;
@@ -35366,12 +31998,9 @@ async function runSelfTest() {
           /runner-persisted-wait-self-present-resume/.test(text),
           /runner-persisted-loop-wait/.test(text)
         ].join('|');
-      }),
-      want: 'explicit-stop|1|0|570792|false|true'
-    },
-    {
-      name: 'browserless runner replaces persisted ordinary confirmed-leave wait with snapshot edge',
-      got: () => withTempDirForTest(async dir => {
+      }), 'explicit-stop|1|0|570792|false|true'),
+    deferredCase('browserless runner replaces persisted ordinary confirmed-leave wait with snapshot edge',
+      () => withTempDirForTest(async dir => {
         let t = Date.parse('2026-07-11T03:45:54.610Z');
         let calls = 0;
         let precheckCalls = 0;
@@ -35447,12 +32076,9 @@ async function runSelfTest() {
           /runner-persisted-wait-confirmed-leave-quarantine/.test(text),
           /runner-persisted-wait-self-present-resume/.test(text)
         ].join('|');
-      }),
-      want: 'explicit-stop|1|0|0|false|false'
-    },
-    {
-      name: 'browserless runner best-effort shutdown leave hydrates persisted session',
-      got: () => withTempDirForTest(async dir => {
+      }), 'explicit-stop|1|0|0|false|false'),
+    deferredCase('browserless runner best-effort shutdown leave hydrates persisted session',
+      () => withTempDirForTest(async dir => {
         const config = parseBrowserlessRunnerArgs(['--live', '--data-dir', dir], {});
         updateBrowserlessStateFile(config.stateFile, {
           session: {
@@ -35595,11 +32221,9 @@ async function runSelfTest() {
           stored.lastKnown.stamina.remaining1d
         ].join('|');
       }),
-      want: 'true|false|true|true||1|7|persisted-secret|10.0.0.101|2|200|1000|5000|false|1050000|18950000|16|1050000|6|1|2026-07-08T00:00:02.000Z|2026-07-08T00:00:42.000Z|330|shutdown-live-state-run|shutdown-live-state-run|88|748|8500|18950000'
-    },
-    {
-      name: 'browserless runner dry-run and fake read-only path write redacted logs',
-      got: () => withTempDirForTest(async dir => {
+      'true|false|true|true||1|7|persisted-secret|10.0.0.101|2|200|1000|5000|false|1050000|18950000|16|1050000|6|1|2026-07-08T00:00:02.000Z|2026-07-08T00:00:42.000Z|330|shutdown-live-state-run|shutdown-live-state-run|88|748|8500|18950000'),
+    deferredCase('browserless runner dry-run and fake read-only path write redacted logs',
+      () => withTempDirForTest(async dir => {
         const dryConfig = parseBrowserlessRunnerArgs(['--once', '--dry-run', '--data-dir', dir], {});
         const dryRun = await runRunnerForSelfTest(dryConfig, {
           now: () => Date.UTC(2026, 6, 8, 1, 0, 0)
@@ -35639,12 +32263,9 @@ async function runSelfTest() {
           /fake-read-only/.test(text),
           !/runner-secret-token/.test(text)
         ].join('|');
-      }),
-      want: 'true|dry-run|true|read-only|true|true|true'
-    },
-    {
-      name: 'browserless runner learns login point from offline entry self not final self',
-      got: (() => {
+      }), 'true|dry-run|true|read-only|true|true|true'),
+    checkCase('browserless runner learns login point from offline entry self not final self',
+      () => {
         const offline = learnedLoginPointFromCanary({
           snapshotSafety: { response: { summary: { selfPresent: false } } },
           entry: {
@@ -35676,12 +32297,9 @@ async function runSelfTest() {
           reentry.finalSelf.x,
           reentry.loginPoint === null
         ].join('|');
-      })(),
-      want: '94519|5999|66268|73|browserless-entry-self|-27539|true'
-    },
-    {
-      name: 'browserless runner catches canary throw and waits for explicit stop',
-      got: () => withTempDirForTest(async dir => {
+      }, '94519|5999|66268|73|browserless-entry-self|-27539|true'),
+    deferredCase('browserless runner catches canary throw and waits for explicit stop',
+      () => withTempDirForTest(async dir => {
         let t = Date.UTC(2026, 6, 8, 1, 1, 0);
         let calls = 0;
         let sleeps = 0;
@@ -35729,12 +32347,9 @@ async function runSelfTest() {
           /runner-loop-wait/.test(text),
           state.runner.running
         ].join('|');
-      }),
-      want: 'explicit-stop|1|1|true|true|false'
-    },
-    {
-      name: 'browserless runner returns explicit stop reason from canary event',
-      got: () => withTempDirForTest(async dir => {
+      }), 'explicit-stop|1|1|true|true|false'),
+    deferredCase('browserless runner returns explicit stop reason from canary event',
+      () => withTempDirForTest(async dir => {
         const config = parseBrowserlessRunnerArgs([
           '--live',
           '--data-dir',
@@ -35771,12 +32386,9 @@ async function runSelfTest() {
           state.runner.running,
           /runner-loop-stop/.test(text)
         ].join('|');
-      }),
-      want: 'explicit-stop|false|true'
-    },
-    {
-      name: 'browserless runner removes dynamic whitelist members observed dead in chat kill records',
-      got: () => withTempDirForTest(async dir => {
+      }), 'explicit-stop|false|true'),
+    deferredCase('browserless runner removes dynamic whitelist members observed dead in chat kill records',
+      () => withTempDirForTest(async dir => {
         const nowMs = Date.UTC(2026, 6, 8, 1, 1, 0);
         const addedAt = new Date(nowMs - 600000).toISOString();
         const member = (userId, name) => [`user:${userId}`, {
@@ -35857,12 +32469,9 @@ async function runSelfTest() {
           removals.join(','),
           Object.keys(persisted.players).join(',')
         ].join('|');
-      }),
-      want: '3|2|2|0|0|8:true:true:10,9:false:true:10|user:10'
-    },
-    {
-      name: 'browserless runner startup clears stale login point safety progress',
-      got: () => withTempDirForTest(async dir => {
+      }), '3|2|2|0|0|8:true:true:10,9:false:true:10|user:10'),
+    deferredCase('browserless runner startup clears stale login point safety progress',
+      () => withTempDirForTest(async dir => {
         const config = parseBrowserlessRunnerArgs([
           '--once',
           '--live',
@@ -35920,12 +32529,9 @@ async function runSelfTest() {
           safetyAtCanaryStart.detail?.satisfied,
           safetyAtCanaryStart.checkedAt === ''
         ].join('|');
-      }),
-      want: 'false|manual-login-point-pending-snapshot-safety|0|1|false|true'
-    },
-    {
-      name: 'browserless runner imports legacy state and hydrates live config',
-      got: () => withTempDirForTest(async dir => {
+      }), 'false|manual-login-point-pending-snapshot-safety|0|1|false|true'),
+    deferredCase('browserless runner imports legacy state and hydrates live config',
+      () => withTempDirForTest(async dir => {
         const legacyPath = path.join(dir, 'legacy-state.json');
         const browserlessPath = path.join(dir, 'state.json');
         fs.writeFileSync(legacyPath, JSON.stringify({
@@ -35984,12 +32590,9 @@ async function runSelfTest() {
           stored.loginPointSafety.point.source,
           !text.includes('legacy-secret-token')
         ].join('|');
-      }),
-      want: 'true|28886|true|self-test|5999|true|28886|true|6001|canary-self|true'
-    },
-    {
-      name: 'browserless high drop tracker keeps first max and latest values for the UTC+8 day',
-      got: () => withTempDirForTest(async dir => {
+      }), 'true|28886|true|self-test|5999|true|28886|true|6001|canary-self|true'),
+    deferredCase('browserless high drop tracker keeps first max and latest values for the UTC+8 day',
+      () => withTempDirForTest(async dir => {
         let t = Date.UTC(2026, 6, 14, 1, 0, 0);
         const file = path.join(dir, 'high-drop-players.json');
         const tracker = createHighDropPlayerTracker({ file, now: () => t });
@@ -36148,11 +32751,9 @@ async function runSelfTest() {
           balanceBaselineLabel
         ].join('|');
       }),
-      want: '2026-07-14|3|alice-after-tick-reset|8|520|800|800|2000000|2500000|bob|500|500|450|1000000|1300000|carol-low|50|50|40|1500000|1400000|true|true|false|900000|900000|false|false|50|ws|gap-http|2026-07-15|0|||2500000|4500000|900|2026-07-15|||500000|1000000|+1'
-    },
-    {
-      name: 'browserless high drop balances refresh off-screen peers behind the local WS tick',
-      got: () => withTempDirForTest(async dir => {
+      '2026-07-14|3|alice-after-tick-reset|8|520|800|800|2000000|2500000|bob|500|500|450|1000000|1300000|carol-low|50|50|40|1500000|1400000|true|true|false|900000|900000|false|false|50|ws|gap-http|2026-07-15|0|||2500000|4500000|900|2026-07-15|||500000|1000000|+1'),
+    deferredCase('browserless high drop balances refresh off-screen peers behind the local WS tick',
+      () => withTempDirForTest(async dir => {
         let at = Date.UTC(2026, 10, 17, 1, 0, 0);
         const tracker = createHighDropPlayerTracker({
           file: path.join(dir, 'remote-balances.json'), now: () => at
@@ -36189,12 +32790,9 @@ async function runSelfTest() {
           peer.externalBalanceSnapshotTick, peer.externalBalanceSnapshotEpoch,
           unknown.externalBalanceSnapshot === null
         ].join('|');
-      }),
-      want: 'older-http-tick|1|older-http-tick|1|1|2|101000000|70000000|71000000|180|1|true'
-    },
-    {
-      name: 'browserless high drop peer balances reject duplicates conflicts and older own ticks',
-      got: () => withTempDirForTest(async dir => {
+      }), 'older-http-tick|1|older-http-tick|1|1|2|101000000|70000000|71000000|180|1|true'),
+    deferredCase('browserless high drop peer balances reject duplicates conflicts and older own ticks',
+      () => withTempDirForTest(async dir => {
         let at = Date.UTC(2026, 10, 17, 1, 0, 0);
         const tracker = createHighDropPlayerTracker({
           file: path.join(dir, 'peer-order.json'), now: () => at
@@ -36220,12 +32818,9 @@ async function runSelfTest() {
           current.initialExternalBalanceSnapshot, current.externalBalanceSnapshot,
           current.externalBalanceSnapshotTick, current.externalBalanceSnapshotSource
         ].join('|');
-      }),
-      want: '1|1|1|1|70000000|71500000|210|ws'
-    },
-    {
-      name: 'browserless high drop peers survive a missed realtime epoch reset and restart',
-      got: () => withTempDirForTest(async dir => {
+      }), '1|1|1|1|70000000|71500000|210|ws'),
+    deferredCase('browserless high drop peers survive a missed realtime epoch reset and restart',
+      () => withTempDirForTest(async dir => {
         let at = Date.UTC(2026, 10, 17, 1, 0, 0);
         const file = path.join(dir, 'peer-epoch.json');
         let tracker = createHighDropPlayerTracker({ file, now: () => at });
@@ -36257,12 +32852,9 @@ async function runSelfTest() {
           current.initialExternalBalanceSnapshot, current.externalBalanceSnapshot,
           current.externalBalanceSnapshotTick, current.externalBalanceSnapshotEpoch
         ].join('|');
-      }),
-      want: 'prior-epoch-http-tick|1|1|2|1|70000000|71000000|6|2'
-    },
-    {
-      name: 'browserless high drop balances advance below the old epoch ceiling after restart',
-      got: () => withTempDirForTest(async dir => {
+      }), 'prior-epoch-http-tick|1|1|2|1|70000000|71000000|6|2'),
+    deferredCase('browserless high drop balances advance below the old epoch ceiling after restart',
+      () => withTempDirForTest(async dir => {
         const start = Date.UTC(2026, 11, 5, 16, 0, 0);
         let at = start;
         const file = path.join(dir, 'balance-epoch-overlap.json');
@@ -36298,11 +32890,9 @@ async function runSelfTest() {
           fresh.externalBalanceSnapshotSource, status.balanceSnapshotTickResetCeiling
         ].join('|');
       }),
-      want: 'prior-epoch-http-tick|accepted|2|duplicate|2|prior-epoch-http-tick|2|900|3|101500000|70000000|71500000|30000000|31000000|gap-http|1679141'
-    },
-    {
-      name: 'browserless high drop balances recover using accepted tick time after repeated rejections',
-      got: () => withTempDirForTest(async dir => {
+      'prior-epoch-http-tick|accepted|2|duplicate|2|prior-epoch-http-tick|2|900|3|101500000|70000000|71500000|30000000|31000000|gap-http|1679141'),
+    deferredCase('browserless high drop balances recover using accepted tick time after repeated rejections',
+      () => withTempDirForTest(async dir => {
         const start = Date.UTC(2026, 11, 6, 1, 0, 0);
         let at = start;
         const file = path.join(dir, 'balance-rejected-clock.json');
@@ -36329,12 +32919,9 @@ async function runSelfTest() {
           status.players[0].externalBalanceSnapshot,
           JSON.parse(fs.readFileSync(file, 'utf8')).balanceSnapshotTickAt === new Date(at).toISOString()
         ].join('|');
-      }),
-      want: 'prior-epoch-http-tick|prior-epoch-http-tick|accepted|1|800|2|101000000|70000000|true'
-    },
-    {
-      name: 'browserless high drop peer balances refresh behind the WS tick within a reset epoch',
-      got: () => withTempDirForTest(async dir => {
+      }), 'prior-epoch-http-tick|prior-epoch-http-tick|accepted|1|800|2|101000000|70000000|true'),
+    deferredCase('browserless high drop peer balances refresh behind the WS tick within a reset epoch',
+      () => withTempDirForTest(async dir => {
         const start = Date.UTC(2026, 11, 6, 1, 0, 0);
         let at = start;
         const tracker = createHighDropPlayerTracker({
@@ -36367,12 +32954,9 @@ async function runSelfTest() {
           peer.initialExternalBalanceSnapshot, peer.externalBalanceSnapshot,
           peer.externalBalanceSnapshotTick, peer.externalBalanceSnapshotEpoch
         ].join('|');
-      }),
-      want: 'older-http-tick|older-http-tick|1|1|2|101000000|70000000|71000000|90|2'
-    },
-    {
-      name: 'browserless high drop reset epoch horizon bounds HTTP ticks with receipt slack',
-      got: () => withTempDirForTest(async dir => {
+      }), 'older-http-tick|older-http-tick|1|1|2|101000000|70000000|71000000|90|2'),
+    deferredCase('browserless high drop reset epoch horizon bounds HTTP ticks with receipt slack',
+      () => withTempDirForTest(async dir => {
         const start = Date.UTC(2026, 11, 6, 1, 0, 0);
         return [45, 46, 900, 1001].map(tick => {
           const tracker = createHighDropPlayerTracker({
@@ -36391,11 +32975,9 @@ async function runSelfTest() {
           return `${result.balanceOrdering.snapshot.reason}:${balance}`;
         }).join('|');
       }),
-      want: 'tick-advanced:70000000|prior-epoch-http-tick:null|prior-epoch-http-tick:null|prior-epoch-http-tick:null'
-    },
-    {
-      name: 'browserless high drop peers clear yesterday tick ordering during rollover and startup',
-      got: () => withTempDirForTest(async dir => {
+      'tick-advanced:70000000|prior-epoch-http-tick:null|prior-epoch-http-tick:null|prior-epoch-http-tick:null'),
+    deferredCase('browserless high drop peers clear yesterday tick ordering during rollover and startup',
+      () => withTempDirForTest(async dir => {
         let at = Date.UTC(2026, 10, 16, 15, 59, 50);
         const file = path.join(dir, 'peer-rollover.json');
         const previousFile = path.join(dir, 'previous-day.json');
@@ -36425,12 +33007,9 @@ async function runSelfTest() {
         const live = refreshed(tracker);
         const restarted = refreshed(createHighDropPlayerTracker({ file: previousFile, now: () => at }));
         return [live, restarted].join('|');
-      }),
-      want: '70000000:71000000:41:1|70000000:71000000:41:1'
-    },
-    {
-      name: 'browserless high drop tracker repairs schema 6 carried player records without recalibrating self',
-      got: () => withTempDirForTest(async dir => {
+      }), '70000000:71000000:41:1|70000000:71000000:41:1'),
+    deferredCase('browserless high drop tracker repairs schema 6 carried player records without recalibrating self',
+      () => withTempDirForTest(async dir => {
         const at = Date.UTC(2026, 10, 17, 1, 0, 0);
         const file = path.join(dir, 'schema6-carried-peer.json');
         fs.writeFileSync(file, JSON.stringify({
@@ -36468,12 +33047,9 @@ async function runSelfTest() {
           peer.externalBalanceSnapshotTick, status.selfBalanceIncomeCoins,
           status.balanceAccountingMigration === null
         ].join('|');
-      }),
-      want: '1|70000000|71000000|90|9|true'
-    },
-    {
-      name: 'browserless high drop ordering keeps its time guard after consecutive regressed observations',
-      got: () => withTempDirForTest(async dir => {
+      }), '1|70000000|71000000|90|9|true'),
+    deferredCase('browserless high drop ordering keeps its time guard after consecutive regressed observations',
+      () => withTempDirForTest(async dir => {
         const at = Date.UTC(2026, 10, 17, 1, 0, 0);
         const tracker = createHighDropPlayerTracker({
           file: path.join(dir, 'balance-time-guard.json'), now: () => at + 4000
@@ -36491,22 +33067,16 @@ async function runSelfTest() {
           status.selfBalanceIncomeCoins, status.selfExternalBalanceSnapshotTick,
           status.balanceSnapshotLastSeenAt === new Date(at + 3000).toISOString()
         ].join('|');
-      }),
-      want: 'observation-time-regressed|observation-time-regressed|2|200|true'
-    },
-    {
-      name: 'browserless high drop balance formatter preserves missing values through the actual cell chain',
-      got: () => [
+      }), 'observation-time-regressed|observation-time-regressed|2|200|true'),
+    deferredCase('browserless high drop balance formatter preserves missing values through the actual cell chain',
+      () => [
         undefined, null, '', NaN, 'invalid',
         highDropBalanceValueCore(['missing', 600, 600, 600, 8, false, null, null]),
         highDropBalanceValueCore(['present', 600, 600, 600, 9, true, 1000000, 500000]),
         0
-      ].map(formatHighDropBalanceCore).join('|'),
-      want: '--|--|--|--|--|--|2.000|0.000'
-    },
-    {
-      name: 'browserless high drop tracker ignores the midnight transient zero balance as the day baseline',
-      got: () => withTempDirForTest(async dir => {
+      ].map(formatHighDropBalanceCore).join('|'), '--|--|--|--|--|--|2.000|0.000'),
+    deferredCase('browserless high drop tracker ignores the midnight transient zero balance as the day baseline',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'high-drop-players.json');
         let t = Date.UTC(2026, 8, 2, 15, 59, 0);
         const tracker = createHighDropPlayerTracker({ file, now: () => t });
@@ -36546,12 +33116,9 @@ async function runSelfTest() {
           final.selfExternalBalanceSnapshot,
           Math.round(highDropBalanceDeltaValueCore(['self', 20, 30, 30, 7, true, latest, final.selfInitialExternalBalanceSnapshot]))
         ].join('|');
-      }),
-      want: '||||111500000000|111500000000|111500000000|111948845331|898'
-    },
-    {
-      name: 'browserless session and daily totals sum positive balance changes across death loss',
-      got: () => withTempDirForTest(async dir => {
+      }), '||||111500000000|111500000000|111500000000|111948845331|898'),
+    deferredCase('browserless session and daily totals sum positive balance changes across death loss',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'high-drop-coin-accounting.json');
         let at = Date.UTC(2026, 6, 20, 1, 0, 0);
         const tracker = createHighDropPlayerTracker({ file, now: () => at });
@@ -36636,12 +33203,9 @@ async function runSelfTest() {
             afterDeath.selfInitialExternalBalanceSnapshot
           ])
         ].join('|');
-      }),
-      want: '2|2|10500000|2|2|2|2|4|4|5|7:2026-07-20T01:02:01.000Z|1|2|2|5|1'
-    },
-    {
-      name: 'browserless balance-calibrated session totals carry completed gain across UTC+8 rollover',
-      got: () => withTempDirForTest(async dir => {
+      }), '2|2|10500000|2|2|2|2|4|4|5|7:2026-07-20T01:02:01.000Z|1|2|2|5|1'),
+    deferredCase('browserless balance-calibrated session totals carry completed gain across UTC+8 rollover',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'high-drop-session-rollover.json');
         let at = Date.UTC(2026, 6, 20, 15, 58, 0);
         const tracker = createHighDropPlayerTracker({ file, now: () => at });
@@ -36682,12 +33246,9 @@ async function runSelfTest() {
           nextDayGain.selfBalanceIncomeCoins,
           nextDayGain.selfSessionBalance.coinsGained
         ].join('|');
-      }),
-      want: '2026-07-21|2||0|2|1|3'
-    },
-    {
-      name: 'browserless balance accounting migrates existing gains when current balance is below baseline',
-      got: () => withTempDirForTest(async dir => {
+      }), '2026-07-21|2||0|2|1|3'),
+    deferredCase('browserless balance accounting migrates existing gains when current balance is below baseline',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'high-drop-balance-migration.json');
         const at = Date.UTC(2026, 6, 20, 1, 2, 0);
         fs.writeFileSync(file, JSON.stringify({
@@ -36719,12 +33280,9 @@ async function runSelfTest() {
             status.selfInitialExternalBalanceSnapshot
           ]))
         ].join('|');
-      }),
-      want: '10000000|9500000|8|-1'
-    },
-    {
-      name: 'browserless balance accounting migration preserves earnings after a Drop reset',
-      got: () => withTempDirForTest(async dir => {
+      }), '10000000|9500000|8|-1'),
+    deferredCase('browserless balance accounting migration preserves earnings after a Drop reset',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'high-drop-balance-drop-reset-migration.json');
         const at = Date.UTC(2026, 6, 20, 1, 2, 0);
         fs.writeFileSync(file, JSON.stringify({
@@ -36751,12 +33309,9 @@ async function runSelfTest() {
           entities: [{ user_id: 7, name: 'self', drop: 8, external_balance_snapshot: 12500000 }]
         }, { source: 'gap-http', selfUserId: 7, observedAtMs: at });
         return tracker.status(at).selfBalanceIncomeCoins;
-      }),
-      want: 8
-    },
-    {
-      name: 'browserless self balance accounting rejects late lower-tick HTTP and duplicate observations',
-      got: () => withTempDirForTest(async dir => {
+      }), 8),
+    deferredCase('browserless self balance accounting rejects late lower-tick HTTP and duplicate observations',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'high-drop-tick-order.json');
         let at = Date.UTC(2026, 10, 14, 1, 0, 0);
         const tracker = createHighDropPlayerTracker({ file, now: () => at });
@@ -36790,12 +33345,9 @@ async function runSelfTest() {
           status.selfBalanceDuplicateObservationCount,
           status.selfBalanceConflictObservationCount
         ].join('|');
-      }),
-      want: '0,2,2,2,2,2,4|older-http-tick|same-tick-duplicate|same-tick-balance-conflict|102000000|320|1|1|1|1'
-    },
-    {
-      name: 'browserless self balance accounting starts a new epoch only for realtime tick reset',
-      got: () => withTempDirForTest(async dir => {
+      }), '0,2,2,2,2,2,4|older-http-tick|same-tick-duplicate|same-tick-balance-conflict|102000000|320|1|1|1|1'),
+    deferredCase('browserless self balance accounting starts a new epoch only for realtime tick reset',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'high-drop-tick-reset.json');
         let at = Date.UTC(2026, 10, 14, 1, 0, 0);
         const tracker = createHighDropPlayerTracker({ file, now: () => at });
@@ -36826,12 +33378,9 @@ async function runSelfTest() {
           status.balanceSnapshotTickResetCount,
           status.balanceSnapshotStaleCount
         ].join('|');
-      }),
-      want: 'reset|realtime-tick-reset|2|prior-epoch-http-tick|4|100000000|9|2|1|1'
-    },
-    {
-      name: 'browserless same-tick realtime balance upgrades source without double counting',
-      got: () => withTempDirForTest(async dir => {
+      }), 'reset|realtime-tick-reset|2|prior-epoch-http-tick|4|100000000|9|2|1|1'),
+    deferredCase('browserless same-tick realtime balance upgrades source without double counting',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'high-drop-same-tick-source.json');
         let at = Date.UTC(2026, 10, 14, 1, 0, 0);
         const tracker = createHighDropPlayerTracker({ file, now: () => at });
@@ -36860,12 +33409,9 @@ async function runSelfTest() {
           status.selfBalanceDuplicateObservationCount,
           status.selfBalanceConflictObservationCount
         ].join('|');
-      }),
-      want: 'source-upgrade|same-tick-realtime-upgrade|duplicate|conflict|2|101000000|ws|1|1'
-    },
-    {
-      name: 'browserless schema 6 calibrates polluted gross income once and preserves ordered gains',
-      got: () => withTempDirForTest(async dir => {
+      }), 'source-upgrade|same-tick-realtime-upgrade|duplicate|conflict|2|101000000|ws|1|1'),
+    deferredCase('browserless schema 6 calibrates polluted gross income once and preserves ordered gains',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'high-drop-schema6-tick-accounting.json');
         let at = Date.UTC(2026, 10, 14, 1, 0, 0);
         fs.writeFileSync(file, JSON.stringify({
@@ -36904,12 +33450,9 @@ async function runSelfTest() {
           reloaded.selfInitialExternalBalanceSnapshot,
           reloaded.balanceAccountingMigration?.reason
         ].join('|');
-      }),
-      want: '8|10000000|4000000|11|11|100000000|tick-ordered-balance-accounting'
-    },
-    {
-      name: 'browserless session baseline uses the balance change spanning session entry',
-      got: () => withTempDirForTest(async dir => {
+      }), '8|10000000|4000000|11|11|100000000|tick-ordered-balance-accounting'),
+    deferredCase('browserless session baseline uses the balance change spanning session entry',
+      () => withTempDirForTest(async dir => {
         const file = path.join(dir, 'high-drop-session-entry-boundary.json');
         let at = Date.UTC(2026, 6, 20, 1, 0, 0);
         const tracker = createHighDropPlayerTracker({ file, now: () => at });
@@ -36939,12 +33482,9 @@ async function runSelfTest() {
           updated.selfBalanceIncomeCoins,
           updated.selfSessionBalance.coinsGained
         ].join('|');
-      }),
-      want: '2|2|3|3'
-    },
-    {
-      name: 'browserless snapshot gap poller waits three minutes after any observed snapshot',
-      got: () => (async () => {
+      }), '2|2|3|3'),
+    deferredCase('browserless snapshot gap poller waits three minutes after any observed snapshot',
+      async () => {
         let t = 10000;
         let scheduled = null;
         let fetchCount = 0;
@@ -36974,12 +33514,9 @@ async function runSelfTest() {
         await scheduled.fn();
         const afterPollDelay = scheduled.delay;
         return [startupDelay, observedDelay, fetchCount, afterPollDelay].join('|');
-      })(),
-      want: '1000|180000|1|180000'
-    },
-    {
-      name: 'browserless snapshot gap poller keeps global HTTP refresh due after local WS snapshots',
-      got: () => (async () => {
+      }, '1000|180000|1|180000'),
+    deferredCase('browserless snapshot gap poller keeps global HTTP refresh due after local WS snapshots',
+      async () => {
         let t = 10000;
         let scheduled = null;
         let fetchCount = 0;
@@ -37027,12 +33564,9 @@ async function runSelfTest() {
           afterFetch.lastGlobalSnapshotAtMs,
           scheduled.delay
         ].join('|');
-      })(),
-      want: '30000|30000|160000|10000|0|1|190000|30000'
-    },
-    {
-      name: 'browserless state file public status redacts session token',
-      got: () => withTempDirForTest(async dir => {
+      }, '30000|30000|160000|10000|0|1|190000|30000'),
+    deferredCase('browserless state file public status redacts session token',
+      () => withTempDirForTest(async dir => {
         const config = parseBrowserlessRunnerArgs(['--data-dir', dir, '--web-token', 'web-secret'], {});
         const file = stateFilePath(config);
         updateBrowserlessStateFile(file, {
@@ -37057,12 +33591,9 @@ async function runSelfTest() {
           publicStatus.current.self.name,
           publicStatus.recentExits[0].reason
         ].join('|');
-      }),
-      want: 'state-secret-token|77|true|true|false|self|test-exit'
-    },
-    {
-      name: 'browserless compact status keeps panel fields and omits large diagnostics',
-      got: () => withTempDirForTest(async dir => {
+      }), 'state-secret-token|77|true|true|false|self|test-exit'),
+    deferredCase('browserless compact status keeps panel fields and omits large diagnostics',
+      () => withTempDirForTest(async dir => {
         const config = parseBrowserlessRunnerArgs(['--data-dir', dir, '--web-token', 'web-secret'], {});
         const file = stateFilePath(config);
         const largePayload = 'x'.repeat(20000);
@@ -37368,11 +33899,9 @@ async function runSelfTest() {
           compactStatus.decision.centerActivity.outsideIdle.active
         ].join('|');
       }),
-      want: 'true|77|true|true|true|true|true|false|loop-wait|88|10|20|360000|seek-coin|8|7|enemy|5999|active-near-login-point|88|true|enemy|14500|coin-1|1|12|153|1|enemy|1|Passive|1|latest|danger-player|Active|true|214440|2|3|10.0.0.101|false|false|false|true|true|false|true|130000|false|false|false'
-    },
-    {
-      name: 'browserless state replaces completed run and probe snapshots instead of retaining stale safety fields',
-      got: () => withTempDirForTest(async dir => {
+      'true|77|true|true|true|true|true|false|loop-wait|88|10|20|360000|seek-coin|8|7|enemy|5999|active-near-login-point|88|true|enemy|14500|coin-1|1|12|153|1|enemy|1|Passive|1|latest|danger-player|Active|true|214440|2|3|10.0.0.101|false|false|false|true|true|false|true|130000|false|false|false'),
+    deferredCase('browserless state replaces completed run and probe snapshots instead of retaining stale safety fields',
+      () => withTempDirForTest(async dir => {
         const config = parseBrowserlessRunnerArgs(['--data-dir', dir], {});
         const file = stateFilePath(config);
         updateBrowserlessStateFile(file, {
@@ -37415,12 +33944,9 @@ async function runSelfTest() {
           stored.probes.lastReadOnlyProbe.snapshotSafety.originalReason || '',
           stored.probes.lastReadOnlyProbe.snapshotSafety.streak
         ].join('|');
-      }),
-      want: '|true|0||0'
-    },
-    {
-      name: 'browserless compact login point safety prefers current detail over stale probe snapshots',
-      got: (() => {
+      }), '|true|0||0'),
+    checkCase('browserless compact login point safety prefers current detail over stale probe snapshots',
+      () => {
         const config = parseBrowserlessRunnerArgs([], {});
         const staleSafeProbe = {
           snapshotSafety: {
@@ -37614,12 +34140,10 @@ async function runSelfTest() {
           reentry.loginPointSafety.detail.satisfied,
           reentry.loginPointSafety.detail.selfPresent
         ].join('|');
-      })(),
-      want: 'false|next-login-point-pending-snapshot-safety|0|3|next-login-point-pending-snapshot-safety||false|false|active-near-login-point|2026-07-08T00:00:00.000Z|false|true|safe|3||active-near-login-point|active-near-login-point|0|active-near-login-point|self-present-reentry|true|true|true'
-    },
-    {
-      name: 'browserless snapshot status distinguishes HTTP failure from safety result',
-      got: (() => {
+      },
+      'false|next-login-point-pending-snapshot-safety|0|3|next-login-point-pending-snapshot-safety||false|false|active-near-login-point|2026-07-08T00:00:00.000Z|false|true|safe|3||active-near-login-point|active-near-login-point|0|active-near-login-point|self-present-reentry|true|true|true'),
+    checkCase('browserless snapshot status distinguishes HTTP failure from safety result',
+      () => {
         const failed = snapshotStatusPatchFromSafety(null, {
           ok: false,
           reason: 'snapshot-http-502',
@@ -37653,12 +34177,9 @@ async function runSelfTest() {
           exempt.attempted,
           exempt.lastAttemptAt
         ].join('|');
-      })(),
-      want: 'failure|2026-08-23T07:20:41.520Z|502||failure|fetch failed|not-requested|false|'
-    },
-    {
-      name: 'browserless incident status keeps actual exit time and exposes recovery evidence',
-      got: (() => {
+      }, 'failure|2026-08-23T07:20:41.520Z|502||failure|fetch failed|not-requested|false|'),
+    checkCase('browserless incident status keeps actual exit time and exposes recovery evidence',
+      () => {
         const nowMs = Date.parse('2026-08-23T07:26:24.098Z');
         const enteredAt = '2026-08-23T07:13:46.300Z';
         const endedAt = '2026-08-23T07:20:40.538Z';
@@ -37822,12 +34343,10 @@ async function runSelfTest() {
           confirmed.exitRecovery.reloginAllowed,
           confirmed.exitRecovery.lastOutcome.httpStatuses.join(',')
         ].join('|');
-      })(),
-      want: '2026-08-23T07:13:46.300Z|2026-08-23T07:20:40.538Z|414238|2026-08-23T07:20:40.538Z|ws-closed|2026-08-23T07:20:40.538Z|unconfirmed|100|502|12000|12000|failure|502|2026-08-23T07:26:24.127Z|2026-08-23T07:26:54.098Z|2026-08-23T07:26:36.098Z|confirmed-absent|2026-08-23T07:28:01.928Z|100|true|502,200'
-    },
-    {
-      name: 'browserless compact status exposes symmetric live battle details',
-      got: (() => {
+      },
+      '2026-08-23T07:13:46.300Z|2026-08-23T07:20:40.538Z|414238|2026-08-23T07:20:40.538Z|ws-closed|2026-08-23T07:20:40.538Z|unconfirmed|100|502|12000|12000|failure|502|2026-08-23T07:26:24.127Z|2026-08-23T07:26:54.098Z|2026-08-23T07:26:36.098Z|confirmed-absent|2026-08-23T07:28:01.928Z|100|true|502,200'),
+    checkCase('browserless compact status exposes symmetric live battle details',
+      () => {
         const startedAt = '2026-07-12T01:13:00.000Z';
         const combatState = {
           session: { userId: 77, tokenPresent: true, authenticated: true },
@@ -37930,12 +34449,10 @@ async function runSelfTest() {
           compactAfk.battle.startedAt,
           compactOffline.battle === null
         ].join('|');
-      })(),
-      want: 'true|2026-07-12T01:13:00.000Z|15000|5600|20000|self|17000000|enemy|3200|true|true|2026-07-12T01:14:00.000Z|true'
-    },
-    {
-      name: 'browserless compact status hides rejected stale combat presentation',
-      got: (() => {
+      },
+      'true|2026-07-12T01:13:00.000Z|15000|5600|20000|self|17000000|enemy|3200|true|true|2026-07-12T01:14:00.000Z|true'),
+    checkCase('browserless compact status hides rejected stale combat presentation',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           session: { userId: 77, tokenPresent: true, authenticated: true },
           runner: {
@@ -37973,12 +34490,9 @@ async function runSelfTest() {
           compact.combat.target === null,
           compact.battle === null
         ].join('|');
-      })(),
-      want: 'true|stop|combat-live-no-target|false|true|true'
-    },
-    {
-      name: 'browserless compact status keeps AFK profit battle when active combat is ineligible',
-      got: (() => {
+      }, 'true|stop|combat-live-no-target|false|true|true'),
+    checkCase('browserless compact status keeps AFK profit battle when active combat is ineligible',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           session: { userId: 28886, tokenPresent: true, authenticated: true },
           runner: {
@@ -38017,12 +34531,9 @@ async function runSelfTest() {
           compact.battle?.target.name,
           compact.battle?.targetAfk
         ].join('|');
-      })(),
-      want: 'true|attack|false|true|true|tw l|true'
-    },
-    {
-      name: 'browserless compact status exposes session offline and today stats',
-      got: () => withTempDirForTest(async dir => {
+      }, 'true|attack|false|true|true|tw l|true'),
+    deferredCase('browserless compact status exposes session offline and today stats',
+      () => withTempDirForTest(async dir => {
         const config = parseBrowserlessRunnerArgs(['--data-dir', dir], {});
         const startedAt = Date.parse('2026-07-10T00:00:00.000Z');
         const updatedAt = Date.parse('2026-07-10T00:01:05.000Z');
@@ -38131,11 +34642,9 @@ async function runSelfTest() {
           compactWaitingAgain.stats.offline.reconnectRemainingMs
         ].join('|');
       }),
-      want: 'true|true|true|2026-07-10T00:00:00.000Z|8|1500|1|8|1500|1|false|false|false|cycle-complete|2026-07-10T00:03:00.000Z|30000|120000|120000|8|1500|1|2026-07-10T00:02:00.000Z|cycle-complete|2026-07-10T00:04:00.000Z|75000'
-    },
-    {
-      name: 'browserless compact status preserves active session during transport recovery',
-      got: (() => {
+      'true|true|true|2026-07-10T00:00:00.000Z|8|1500|1|8|1500|1|false|false|false|cycle-complete|2026-07-10T00:03:00.000Z|30000|120000|120000|8|1500|1|2026-07-10T00:02:00.000Z|cycle-complete|2026-07-10T00:04:00.000Z|75000'),
+    checkCase('browserless compact status preserves active session during transport recovery',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           runner: {
             running: true,
@@ -38217,12 +34726,10 @@ async function runSelfTest() {
           finalizedWithStaleSelf.stats.currentSession.online,
           finalizedWithStaleSelf.stats.currentSession.realtimeOnline
         ].join('|');
-      })(),
-      want: 'false|true|false|true|false|action-settlement-stalled|self-present-reentry|combat-low-hp-disadvantage-leave|2026-07-15T04:08:09.235Z|false|false|false'
-    },
-    {
-      name: 'browserless compact status keeps online combat authoritative without projected self',
-      got: (() => {
+      },
+      'false|true|false|true|false|action-settlement-stalled|self-present-reentry|combat-low-hp-disadvantage-leave|2026-07-15T04:08:09.235Z|false|false|false'),
+    checkCase('browserless compact status keeps online combat authoritative without projected self',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           runner: {
             running: true,
@@ -38278,12 +34785,9 @@ async function runSelfTest() {
           compact.loginPointSafety.checkedAt,
           compact.stats.offline.lastExitReason
         ].join('|');
-      })(),
-      want: 'true|in-game|true|true|true|true|combat-live|2026-07-24T08:21:10.474Z|frame-gap'
-    },
-    {
-      name: 'browserless stats ignore transient unknown self drop during stale snapshot gap',
-      got: (() => {
+      }, 'true|in-game|true|true|true|true|combat-live|2026-07-24T08:21:10.474Z|frame-gap'),
+    checkCase('browserless stats ignore transient unknown self drop during stale snapshot gap',
+      () => {
         const enteredAt = Date.parse('2026-07-14T16:00:21.844Z');
         const beforeGapAt = Date.parse('2026-07-14T16:14:31.451Z');
         const gapAt = Date.parse('2026-07-14T16:15:11.218Z');
@@ -38323,12 +34827,9 @@ async function runSelfTest() {
           compact.stats.today.maxDrop,
           compact.stats.today.latestDrop
         ].join('|');
-      })(),
-      want: '1843|2149|612|612|612|1843|2149|2149'
-    },
-    {
-      name: 'browserless stats preserve positive Drop gains across a death reset',
-      got: (() => {
+      }, '1843|2149|612|612|612|1843|2149|2149'),
+    checkCase('browserless stats preserve positive Drop gains across a death reset',
+      () => {
         const state = {
           session: { userId: 7, sessionToken: 'state-secret-token' },
           runner: { running: true, mode: 'profit-live', controlMode: 'profit-live' }
@@ -38358,12 +34859,9 @@ async function runSelfTest() {
           compact.stats.today.maxDrop,
           compact.stats.today.latestDrop
         ].join('|');
-      })(),
-      want: '10|20|40|1|40|40|100|110|20'
-    },
-    {
-      name: 'browserless stats ignore stale cross-day Drop until realtime Tick epoch resets',
-      got: (() => {
+      }, '10|20|40|1|40|40|100|110|20'),
+    checkCase('browserless stats ignore stale cross-day Drop until realtime Tick epoch resets',
+      () => {
         const state = {
           session: { userId: 7, sessionToken: 'state-secret-token' },
           runner: { running: true, mode: 'profit-live', controlMode: 'profit-live' }
@@ -38407,12 +34905,9 @@ async function runSelfTest() {
           settled.stats.today.coinsGained,
           settled.stats.today.dropBaselinePending
         ].join('|');
-      })(),
-      want: 'true|0|true|4293|4300|14|4293|4300|4300|14|false'
-    },
-    {
-      name: 'browserless today coin ledger includes Drop growth between login sessions exactly once',
-      got: (() => {
+      }, 'true|0|true|4293|4300|14|4293|4300|4300|14|false'),
+    checkCase('browserless today coin ledger includes Drop growth between login sessions exactly once',
+      () => {
         const state = {
           session: { userId: 7, sessionToken: 'state-secret-token' },
           runner: { running: true, mode: 'profit-live', controlMode: 'profit-live' }
@@ -38449,12 +34944,9 @@ async function runSelfTest() {
           final.stats.currentSession.coinsGained,
           state.stats.today.dropResetCount
         ].join('|');
-      })(),
-      want: '30|0|40|10|0'
-    },
-    {
-      name: 'browserless stats retain one bounded pickup lifecycle unit above Drop calibration',
-      got: (() => {
+      }, '30|0|40|10|0'),
+    checkCase('browserless stats retain one bounded pickup lifecycle unit above Drop calibration',
+      () => {
         const state = {
           session: { userId: 7, sessionToken: 'state-secret-token' },
           runner: { running: true, mode: 'profit-live', controlMode: 'profit-live' }
@@ -38485,12 +34977,9 @@ async function runSelfTest() {
           state.stats.currentSession.coinsGained,
           compact.stats.currentSession.coinsGained
         ].join('|');
-      })(),
-      want: '68|68|69|69'
-    },
-    {
-      name: 'browserless exact pickup cannot lower authoritative Drop calibration',
-      got: (() => {
+      }, '68|68|69|69'),
+    checkCase('browserless exact pickup cannot lower authoritative Drop calibration',
+      () => {
         const state = {
           session: { userId: 7, sessionToken: 'state-secret-token' },
           runner: { running: true, mode: 'profit-live', controlMode: 'profit-live' }
@@ -38524,12 +35013,9 @@ async function runSelfTest() {
           state.stats.currentSession.dropCalibratedCoins,
           state.stats.currentSession.coinsGained
         ].join('|');
-      })(),
-      want: '22|22|22'
-    },
-    {
-      name: 'browserless coin accounting v4 repairs cumulative pickup corrections from Drop growth',
-      got: (() => {
+      }, '22|22|22'),
+    checkCase('browserless coin accounting v4 repairs cumulative pickup corrections from Drop growth',
+      () => {
         const state = {
           session: { userId: 28886, sessionToken: 'state-secret-token' },
           runner: { running: false, mode: 'idle', controlMode: 'profit-live' },
@@ -38562,12 +35048,9 @@ async function runSelfTest() {
           compact.stats.today.coinsGained,
           compact.stats.today.latestDrop - compact.stats.today.initialDrop
         ].join('|');
-      })(),
-      want: '4038|4038|2019'
-    },
-    {
-      name: 'browserless today stamina reconciles cross-session gaps from 1d remaining',
-      got: (() => {
+      }, '4038|4038|2019'),
+    checkCase('browserless today stamina reconciles cross-session gaps from 1d remaining',
+      () => {
         const firstStartedAt = Date.parse('2026-07-10T00:00:00.000Z');
         const firstUpdatedAt = Date.parse('2026-07-10T00:01:00.000Z');
         const firstExitedAt = Date.parse('2026-07-10T00:01:05.000Z');
@@ -38635,12 +35118,9 @@ async function runSelfTest() {
           compactSecondUpdated.stats.today.staminaSpentMs,
           state.stats.today.staminaSpentMs
         ].join('|');
-      })(),
-      want: '1050000|1050000|0|1050000|950000|2000000|2000000'
-    },
-    {
-      name: 'browserless today stamina uses the latest valid daily remaining instead of oscillating segment sums',
-      got: (() => {
+      }, '1050000|1050000|0|1050000|950000|2000000|2000000'),
+    checkCase('browserless today stamina uses the latest valid daily remaining instead of oscillating segment sums',
+      () => {
         const state = { session: { userId: 77, sessionToken: 'state-secret-token' } };
         const at = Date.parse('2026-07-15T05:00:00.000Z');
         const decision = (offset, remaining) => ({
@@ -38666,12 +35146,9 @@ async function runSelfTest() {
           compact.stats.today.staminaSpentMs,
           state.stats.today.staminaSpentMs
         ].join('|');
-      })(),
-      want: '1700000|1200000|1200000'
-    },
-    {
-      name: 'browserless today stamina preserves spent segments across a death refill',
-      got: (() => {
+      }, '1700000|1200000|1200000'),
+    checkCase('browserless today stamina preserves spent segments across a death refill',
+      () => {
         const state = { session: { userId: 77, sessionToken: 'state-secret-token' } };
         const at = Date.parse('2026-07-29T00:00:00.000Z');
         const decision = (offset, remaining) => ({
@@ -38709,16 +35186,13 @@ async function runSelfTest() {
           compact.stats.today.staminaSpentMs,
           state.stats.today.staminaSpentMs
         ].join('|');
-      })(),
-      want: '3852864|3852864|1|2026-07-29T00:00:02.000Z|0|13537229|13537229'
-    },
-    {
-      // 2026-08-27: the UTC+8 day rolled over while a session was live and the first
-      // sample of the new day predated the server's daily stamina refresh. Seeding the
-      // day segment with it made the refresh look like a death refill and settled a
-      // whole previous day into the prefix, showing 39197 against a 20000 daily cap.
-      name: 'browserless today stamina ignores a pre-refresh sample at the UTC+8 day boundary',
-      got: (() => {
+      }, '3852864|3852864|1|2026-07-29T00:00:02.000Z|0|13537229|13537229'),
+    // 2026-08-27: the UTC+8 day rolled over while a session was live and the first
+    // sample of the new day predated the server's daily stamina refresh. Seeding the
+    // day segment with it made the refresh look like a death refill and settled a
+    // whole previous day into the prefix, showing 39197 against a 20000 daily cap.
+    checkCase('browserless today stamina ignores a pre-refresh sample at the UTC+8 day boundary',
+      () => {
         const state = { session: { userId: 77, sessionToken: 'state-secret-token' } };
         const dayStart = Date.parse('2026-08-26T16:00:00.000Z');
         const decision = (offset, remaining) => ({
@@ -38742,14 +35216,11 @@ async function runSelfTest() {
           atCarryover.stats.today.staminaSpentMs,
           compact.stats.today.staminaSpentMs
         ].join('|');
-      })(),
-      want: '0|0|1|19634768|0|365232'
-    },
-    {
-      // 2026-08-28 shape: offline across midnight, so the first sample of the day is
-      // already refreshed and must seed the segment normally.
-      name: 'browserless today stamina seeds a refreshed first sample after the day boundary',
-      got: (() => {
+      }, '0|0|1|19634768|0|365232'),
+    // 2026-08-28 shape: offline across midnight, so the first sample of the day is
+    // already refreshed and must seed the segment normally.
+    checkCase('browserless today stamina seeds a refreshed first sample after the day boundary',
+      () => {
         const state = { session: { userId: 77, sessionToken: 'state-secret-token' } };
         const dayStart = Date.parse('2026-08-27T16:00:00.000Z');
         const decision = (offset, remaining) => ({
@@ -38769,14 +35240,11 @@ async function runSelfTest() {
           state.stats.today.staminaCarryoverSampleCount,
           compact.stats.today.staminaSpentMs
         ].join('|');
-      })(),
-      want: '0|0|0|200000'
-    },
-    {
-      // A gap the elapsed day could plausibly have consumed is real spending, not
-      // carryover, so a mid-session restart still seeds from a partially drained value.
-      name: 'browserless today stamina seeds a plausible partially drained first sample',
-      got: (() => {
+      }, '0|0|0|200000'),
+    // A gap the elapsed day could plausibly have consumed is real spending, not
+    // carryover, so a mid-session restart still seeds from a partially drained value.
+    checkCase('browserless today stamina seeds a plausible partially drained first sample',
+      () => {
         const state = { session: { userId: 77, sessionToken: 'state-secret-token' } };
         const dayStart = Date.parse('2026-08-27T16:00:00.000Z');
         const decision = (offset, remaining) => ({
@@ -38796,12 +35264,9 @@ async function runSelfTest() {
           state.stats.today.staminaCarryoverSampleCount,
           compact.stats.today.staminaSpentMs
         ].join('|');
-      })(),
-      want: '0|0|0|1500000'
-    },
-    {
-      name: 'browserless stats drop unverifiable daily stamina reset prefixes once',
-      got: (() => {
+      }, '0|0|0|1500000'),
+    checkCase('browserless stats drop unverifiable daily stamina reset prefixes once',
+      () => {
         const todayStats = extra => ({
           day: '2026-08-27',
           uptimeMs: 1000,
@@ -38839,12 +35304,9 @@ async function runSelfTest() {
           implausible.stats.today.staminaSpentMs,
           preserved.stats.today.staminaSpentMs
         ].join('|');
-      })(),
-      want: '19634768|19634768|13537229'
-    },
-    {
-      name: 'browserless stats ignore kill messages already present at session entry',
-      got: (() => {
+      }, '19634768|19634768|13537229'),
+    checkCase('browserless stats ignore kill messages already present at session entry',
+      () => {
         const config = parseBrowserlessRunnerArgs([], {});
         const startedAt = Date.parse('2026-07-10T00:00:00.000Z');
         const updatedAt = Date.parse('2026-07-10T00:00:30.000Z');
@@ -38904,12 +35366,9 @@ async function runSelfTest() {
           state.stats.currentSession.enteredTick,
           state.stats.currentSession.killBaselineKeys.length
         ].join('|');
-      })(),
-      want: '0|0|1|1|1000|2'
-    },
-    {
-      name: 'browserless stats reset legacy untrusted kill counters',
-      got: (() => {
+      }, '0|0|1|1|1000|2'),
+    checkCase('browserless stats reset legacy untrusted kill counters',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           session: {
             userId: 77,
@@ -38959,12 +35418,9 @@ async function runSelfTest() {
           compact.stats.currentSession.coinsGained,
           compact.stats.today.coinsGained
         ].join('|');
-      })(),
-      want: '0|0|4|4'
-    },
-    {
-      name: 'browserless stats reset v2 polluted kill counters',
-      got: (() => {
+      }, '0|0|4|4'),
+    checkCase('browserless stats reset v2 polluted kill counters',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           session: {
             userId: 77,
@@ -39018,12 +35474,9 @@ async function runSelfTest() {
           compact.stats.currentSession.coinsGained,
           compact.stats.today.coinsGained
         ].join('|');
-      })(),
-      want: '0|0|4|4'
-    },
-    {
-      name: 'browserless stats filter trusted kill keys authoritatively',
-      got: (() => {
+      }, '0|0|4|4'),
+    checkCase('browserless stats filter trusted kill keys authoritatively',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           session: {
             userId: 77,
@@ -39083,12 +35536,9 @@ async function runSelfTest() {
           compact.stats.currentSession.coinsGained,
           compact.stats.today.coinsGained
         ].join('|');
-      })(),
-      want: '1|6|4|4'
-    },
-    {
-      name: 'browserless compact status exposes offline last known stamina blocker',
-      got: (() => {
+      }, '1|6|4|4'),
+    checkCase('browserless compact status exposes offline last known stamina blocker',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           updatedAt: '2026-07-10T15:14:16.600Z',
           session: {
@@ -39166,12 +35616,10 @@ async function runSelfTest() {
           compact.stats.offline.reconnectRemainingMs,
           compact.stats.offline.blocker?.nextReadyAt
         ].join('|');
-      })(),
-      want: 'false|true|true|100|2316|10000|31|stamina-exhausted-leave|1d|2026-07-10T16:00:00.000Z|2820000|2026-07-10T16:00:00.000Z'
-    },
-    {
-      name: 'browserless persisted last known survives missing realtime self and blocked restart',
-      got: () => withTempDirForTest(async dir => {
+      },
+      'false|true|true|100|2316|10000|31|stamina-exhausted-leave|1d|2026-07-10T16:00:00.000Z|2820000|2026-07-10T16:00:00.000Z'),
+    deferredCase('browserless persisted last known survives missing realtime self and blocked restart',
+      () => withTempDirForTest(async dir => {
         const config = parseBrowserlessRunnerArgs(['--data-dir', dir], {});
         const file = stateFilePath(config);
         updateBrowserlessStateFile(file, decisionStatePatch({
@@ -39247,12 +35695,9 @@ async function runSelfTest() {
           compact.lastKnown.self.drop,
           compact.lastKnown.stamina.remaining1d
         ].join('|');
-      }),
-      want: 'true|true|79|740|8765|1023423|17279017|2026-07-14T08:54:15.423Z|1213361|false|79|740|17279017'
-    },
-    {
-      name: 'browserless compact status drops previous-day stamina blocker after reset',
-      got: (() => {
+      }), 'true|true|79|740|8765|1023423|17279017|2026-07-14T08:54:15.423Z|1213361|false|79|740|17279017'),
+    checkCase('browserless compact status drops previous-day stamina blocker after reset',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           updatedAt: '2026-07-12T15:59:50.000Z',
           session: { userId: 77, tokenPresent: true, authenticated: true },
@@ -39293,12 +35738,9 @@ async function runSelfTest() {
           compact.stats.offline.nextReconnectAt,
           compact.stats.offline.reconnectRemainingMs ?? 'null'
         ].join('|');
-      })(),
-      want: 'true||null'
-    },
-    {
-      name: 'browserless state file replaces current action snapshots',
-      got: () => withTempDirForTest(async dir => {
+      }, 'true||null'),
+    deferredCase('browserless state file replaces current action snapshots',
+      () => withTempDirForTest(async dir => {
         const config = parseBrowserlessRunnerArgs(['--data-dir', dir], {});
         const file = stateFilePath(config);
         updateBrowserlessStateFile(file, {
@@ -39400,11 +35842,9 @@ async function runSelfTest() {
           stored.current.decisionState.safety === undefined
         ].join('|');
       }),
-      want: 'stop|true|true|true|1|stop|true|true|wait|wait|true|true|snapshot-fallback-blocked:snapshot-fallback-disabled|0|true'
-    },
-    {
-      name: 'browserless state file removes retired network probe and source-ip switching fields',
-      got: () => withTempDirForTest(async dir => {
+      'stop|true|true|true|1|stop|true|true|wait|wait|true|true|snapshot-fallback-blocked:snapshot-fallback-disabled|0|true'),
+    deferredCase('browserless state file removes retired network probe and source-ip switching fields',
+      () => withTempDirForTest(async dir => {
         const config = parseBrowserlessRunnerArgs(['--data-dir', dir], {});
         const file = stateFilePath(config);
         fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -39433,12 +35873,9 @@ async function runSelfTest() {
           stored.network.sourceIp,
           stored.network.lastSelectionReason
         ].join('|');
-      }),
-      want: 'false|false|false|false|false|false|10.0.0.101|migration-test'
-    },
-    {
-      name: 'browserless compact status bounds source IP risk and lifecycle payloads',
-      got: (() => {
+      }), 'false|false|false|false|false|false|10.0.0.101|migration-test'),
+    checkCase('browserless compact status bounds source IP risk and lifecycle payloads',
+      () => {
         const sourceIpRisk = {};
         for (let index = 0; index < 500; index += 1) {
           const ip = `10.${1 + Math.floor(index / 256)}.0.${index % 256}`;
@@ -39473,12 +35910,9 @@ async function runSelfTest() {
           compact.network.sourceIpPreflight.availableIps.length,
           text.length < 50000
         ].join('|');
-      })(),
-      want: '500|500|false|false|3|3|3|true'
-    },
-    {
-      name: 'browserless status server gates status and redacts payload',
-      got: () => (async () => {
+      }, '500|500|false|false|3|3|3|true'),
+    deferredCase('browserless status server gates status and redacts payload',
+      async () => {
         let stopCalled = 0;
         const handle = await startStatusServer({
           host: '127.0.0.1',
@@ -39616,12 +36050,10 @@ async function runSelfTest() {
         } finally {
           await handle.close();
         }
-      })(),
-      want: '401|200|true|true|true|200|true|12|true|true|true|200|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|200|true|1'
-    },
-    {
-      name: 'browserless web panel presents remote snapshot profit navigation as movement',
-      got: (() => {
+      },
+      '401|200|true|true|true|200|true|12|true|true|true|200|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|200|true|1'),
+    checkCase('browserless web panel presents remote snapshot profit navigation as movement',
+      () => {
         const panelHtml = renderBrowserlessWebPanel();
         const activeTarget = {
           name: 'mango',
@@ -39652,12 +36084,9 @@ async function runSelfTest() {
           panelHtml.includes("if (kind === 'seek-remote-player') return remoteSnapshotProfitTargetTitle(target);"),
           panelHtml.includes("if (reason === 'remote-snapshot-profit-target') return '远程快照收益目标';")
         ].join('|');
-      })(),
-      want: `${BROWSERLESS_WEB_PANEL_VERSION}|活动玩家|挂机玩家|正在靠近高Drop活动玩家|HTTP全局快照|WS状态帧|WS最后位置|true|true|true|true`
-    },
-    {
-      name: 'browserless web panel colors each transport metric value by severity',
-      got: (() => {
+      }, `${BROWSERLESS_WEB_PANEL_VERSION}|活动玩家|挂机玩家|正在靠近高Drop活动玩家|HTTP全局快照|WS状态帧|WS最后位置|true|true|true|true`),
+    checkCase('browserless web panel colors each transport metric value by severity',
+      () => {
         const panelHtml = renderBrowserlessWebPanel();
         return [
           BROWSERLESS_WEB_PANEL_VERSION,
@@ -39678,12 +36107,10 @@ async function runSelfTest() {
           panelHtml.includes("? 'transport-metric muted'"),
           panelHtml.includes('.transport-metric.muted,.transport-metric.muted .metric-value{color:var(--muted)}')
         ].join('|');
-      })(),
-      want: `${BROWSERLESS_WEB_PANEL_VERSION}|ok|warn|bad|ok|warn|bad|ok|warn|bad|muted|true|true|true|true|true|true`
-    },
-    {
-      name: 'browserless web panel animates keyed map markers between status refreshes',
-      got: (() => {
+      },
+      `${BROWSERLESS_WEB_PANEL_VERSION}|ok|warn|bad|ok|warn|bad|ok|warn|bad|muted|true|true|true|true|true|true`),
+    checkCase('browserless web panel animates keyed map markers between status refreshes',
+      () => {
         const panelScript = renderBrowserlessWebPanel().match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         const halfway = mapAnimationProgressCore(130, 260);
         const interpolated = interpolateMapMarkerCore(
@@ -39840,19 +36267,17 @@ async function runSelfTest() {
           panelScript.includes('renderTargetMap(latestMapStatus, { animate: false, resetPositions: true })'),
           /function stopAutoRefresh\(\)\s*\{\s*cancelMapMarkerAnimation\(true\);/.test(panelScript)
         ].join('|');
-      })(),
-      want: [
+      },
+      [
         BROWSERLESS_WEB_PANEL_VERSION,
         'coin:0', 'player:alice', '', 0, '0.875', 1, '97.5', '195.0', '97.5', '195.0',
         '50.0', 1, 3, '50.0', '100.0', '125.0', '150.0', '50.0', '200.0',
         120, 42, 110, 220,
         1, 1, 3, '25.0', 1, 2, '70.0', 0, 0, 1, 2, '10.0',
         ...Array(50).fill(true)
-      ].join('|')
-    },
-    {
-      name: 'browserless web panel keeps the target line marker labelled during coin pickup',
-      got: (() => {
+      ].join('|')),
+    checkCase('browserless web panel keeps the target line marker labelled during coin pickup',
+      () => {
         const panelScript = renderBrowserlessWebPanel().match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         // 击杀后拾取金币: action.target 还是金币, 面板目标已经是下一个玩家,
         // 地图连线照旧画到该玩家, 标签必须跟着同一份面板目标判定。
@@ -39937,12 +36362,9 @@ async function runSelfTest() {
           panelScript.includes('function mapPlayerTargetRole(status, item, afk, targetRoles = panelTargetRoles(status))'),
           panelScript.includes('const targetRole = mapPlayerTargetRole(status, item, afk, targetRoles);')
         ].join('|');
-      })(),
-      want: 'afk|remote-snapshot|||combat||combat|afk||combat|true|true|true'
-    },
-    {
-      name: 'browserless status server adds dynamic whitelist players by name',
-      got: () => (async () => {
+      }, 'afk|remote-snapshot|||combat||combat|afk||combat|true|true|true'),
+    deferredCase('browserless status server adds dynamic whitelist players by name',
+      async () => {
         const names = [];
         const handle = await startStatusServer({
           host: '127.0.0.1',
@@ -39964,12 +36386,9 @@ async function runSelfTest() {
         } finally {
           await handle.close();
         }
-      })(),
-      want: '200|8|friendly'
-    },
-    {
-      name: 'browserless status server removes dynamic whitelist players by name',
-      got: () => (async () => {
+      }, '200|8|friendly'),
+    deferredCase('browserless status server removes dynamic whitelist players by name',
+      async () => {
         const names = [];
         const handle = await startStatusServer({
           host: '127.0.0.1',
@@ -40006,12 +36425,9 @@ async function runSelfTest() {
         } finally {
           await handle.close();
         }
-      })(),
-      want: '200|true|8|10|404|player-not-found|friendly,missing'
-    },
-    {
-      name: 'browserless status server accepts async pre-rendered full and compact JSON text',
-      got: () => (async () => {
+      }, '200|true|8|10|404|player-not-found|friendly,missing'),
+    deferredCase('browserless status server accepts async pre-rendered full and compact JSON text',
+      async () => {
         let fullCalls = 0;
         let compactCalls = 0;
         const tasks = [];
@@ -40045,12 +36461,9 @@ async function runSelfTest() {
         } finally {
           await handle.close();
         }
-      })(),
-      want: 'full|compact|true|true|1|1|status-full-dispatch,status-response,status-compact-dispatch,status-response'
-    },
-    {
-      name: 'browserless status timing profiles CPU work pause and response send on the synchronous interval',
-      got: () => (async () => {
+      }, 'full|compact|true|true|1|1|status-full-dispatch,status-response,status-compact-dispatch,status-response'),
+    deferredCase('browserless status timing profiles CPU work pause and response send on the synchronous interval',
+      async () => {
         const wallSamples = [0, 110.257, 200, 200.5, 300, 380, 400, 455];
         const cpuValues = [10, 119, 200, 200.1, 300, 305, 400, 400.2];
         const tasks = [];
@@ -40095,12 +36508,9 @@ async function runSelfTest() {
         } finally {
           await handle.close();
         }
-      })(),
-      want: true
-    },
-    {
-      name: 'browserless status timing preserves an unavailable sampler fallback',
-      got: () => (async () => {
+      }, true),
+    deferredCase('browserless status timing preserves an unavailable sampler fallback',
+      async () => {
         const wallSamples = [0, 60, 100, 100.1];
         const tasks = [];
         const handle = await startStatusServer({
@@ -40129,12 +36539,9 @@ async function runSelfTest() {
         } finally {
           await handle.close();
         }
-      })(),
-      want: true
-    },
-    {
-      name: 'status wall spike logging is thresholded revision-bound and allowlisted',
-      got: (() => {
+      }, true),
+    checkCase('status wall spike logging is thresholded revision-bound and allowlisted',
+      () => {
         const cpu = statusWallTimeSpikeDetail('status-full-dispatch', 110.257, {
           path: '/api/status',
           cpuUsageSource: 'linux-main-thread-schedstat',
@@ -40183,12 +36590,29 @@ async function runSelfTest() {
         assert.equal(unavailable.classification, 'cpu-sampler-unavailable');
         assert.equal(unavailable.compact, true);
         return true;
-      })(),
-      want: true
-    },
-    {
-      name: 'browserless compact status and web panel expose the high drop player list',
-      got: (() => {
+      }, true),
+    checkCase('browserless compact status keeps high drop rows and balance metadata across projection',
+      () => {
+        const project = highDropPlayers => buildCompactBrowserlessStatus({ highDropPlayers }).highDropPlayers;
+        const players = Array.from({ length: 161 }, (_, index) => ({
+          userId: index + 1, name: `p${index}`, initialDrop: 400, maxDrop: 500, latestDrop: 420,
+          external_balance_snapshot: 0, online: false
+        }));
+        const first = project({
+          players, lastSnapshotSource: 'ws', lastGlobalSnapshotSource: 'gap-http',
+          selfBalanceIncomeCoins: '7', balanceSnapshotTick: '130', balanceSnapshotTickEpoch: 2,
+          balanceAccountingMigration: { fromSchemaVersion: 5, toSchemaVersion: 6, reason: 'migration' }
+        });
+        assert.equal(first.p.length, 160);
+        assert.deepEqual(first.p[0], ['p0', 400, 500, 420, 1, false, 0, null]);
+        assert.deepEqual([first.source, first.globalSource, first.selfBalanceIncomeCoins, first.balanceSnapshotTick],
+          ['ws', 'gap-http', 7, 130]);
+        const p = [...first.p.map(row => [...row, 'extra']), ['extra row']];
+        assert.deepEqual(project({ ...first, p, players: [], lastSnapshotSource: 'ignored' }), first);
+        return true;
+      }, true),
+    checkCase('browserless compact status and web panel expose the high drop player list',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           highDropPlayers: {
             day: '2026-07-14',
@@ -40290,12 +36714,10 @@ async function runSelfTest() {
           !panelScript.includes("'我 · ' + self.name"),
           panelText.indexOf('id="highDropPlayers"') < panelText.indexOf('id="nearbyGrid"')
         ].join('|');
-      })(),
-      want: '2026-07-14|ws|gap-http|alice-renamed,520,700,600,8,true,1000000,500000|bob,500,500,450,9,false,500000,500000|2|false|false|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true'
-    },
-    {
-      name: 'browserless compact status exposes completed source IP probe schedule',
-      got: (() => {
+      },
+      '2026-07-14|ws|gap-http|alice-renamed,520,700,600,8,true,1000000,500000|bob,500,500,450,9,false,500000,500000|2|false|false|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true'),
+    checkCase('browserless compact status exposes completed source IP probe schedule',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           network: {
             sourceIpProbe: {
@@ -40322,12 +36744,9 @@ async function runSelfTest() {
           probe.nextRoundAt,
           probe.inFlight
         ].join('|');
-      })(),
-      want: '2026-08-07T02:15:00.000Z|21|1|2026-08-07T02:45:00.000Z|false'
-    },
-    {
-      name: 'browserless web panel keeps compact timestamped chat below role status',
-      got: (() => {
+      }, '2026-08-07T02:15:00.000Z|21|1|2026-08-07T02:45:00.000Z|false'),
+    checkCase('browserless web panel keeps compact timestamped chat below role status',
+      () => {
         const panelText = renderBrowserlessWebPanel();
         const shortChat = groupChatMessagesForDisplay([
           { id: 1, kind: 'kill', mine: false },
@@ -40395,12 +36814,9 @@ async function runSelfTest() {
           expandedChat.length === 5 && expandedChat.every(item => item.type === 'message'),
           !/在线 WS 快照|定时 HTTP 快照|共享快照拉取间隔|离线发送未启用|离线时仍可接收快照消息|角色离线：仅接收消息/.test(panelText)
         ].every(Boolean));
-      })(),
-      want: 'true'
-    },
-    {
-      name: 'browserless web panel persists title-driven collapse state without changing panel widths',
-      got: (() => {
+      }, 'true'),
+    checkCase('browserless web panel persists title-driven collapse state without changing panel widths',
+      () => {
         const panelText = renderBrowserlessWebPanel();
         const panelKeys = Array.from(panelText.matchAll(/<section[^>]*data-panel-key="([^"]+)"/g), match => match[1]);
         return String([
@@ -40430,12 +36846,9 @@ async function runSelfTest() {
           /id="programRefreshMeta"/.test(panelText),
           !/setText\('stamp', '已暂停刷新'\)/.test(panelText)
         ].every(Boolean));
-      })(),
-      want: 'true'
-    },
-    {
-      name: 'browserless compact status omits player ids and source paths while the panel renders name lists',
-      got: (() => {
+      }, 'true'),
+    checkCase('browserless compact status omits player ids and source paths while the panel renders name lists',
+      () => {
         const compact = buildCompactBrowserlessStatus({
           easyKillPlayers: {
             file: '/tmp/easy-kill-should-not-leak.json',
@@ -40514,12 +36927,9 @@ async function runSelfTest() {
           panelText.indexOf('id="highDropPlayers"') < panelText.indexOf('id="playerMemoryPlayers"'),
           panelText.indexOf('id="playerMemoryPlayers"') < panelText.indexOf('id="nearbyGrid"')
         ].every(Boolean));
-      })(),
-      want: 'true'
-    },
-    {
-      name: 'browserless web panel renders target bars and svg target icons',
-      got: (() => {
+      }, 'true'),
+    checkCase('browserless web panel renders target bars and svg target icons',
+      () => {
         const panelText = renderBrowserlessWebPanel();
         const panelScript = panelText.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         return [
@@ -40567,12 +36977,10 @@ async function runSelfTest() {
           panelScript.includes("const fleeTarget = (actionKind === 'flee' || actionKind === 'safety-exit' || actionKind === 'leave') && Boolean(status.action?.target);"),
           /const targetType = isFleeTarget[\s\S]*?remote-snapshot/.test(panelScript)
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true'
-    },
-    {
-      name: 'browserless web panel reports subunit session stamina without rounding it to one',
-      got: (() => {
+      },
+      'true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true'),
+    checkCase('browserless web panel reports subunit session stamina without rounding it to one',
+      () => {
         const panelText = renderBrowserlessWebPanel();
         const panelScript = panelText.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         return [
@@ -40592,12 +37000,9 @@ async function runSelfTest() {
           !panelScript.includes("['击杀敌人', integer(currentSession.kills)]"),
           !panelScript.includes("['击杀敌人', integer(todayStats.kills)]")
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|true|true|true|true|true|true|true|true|true|true'
-    },
-    {
-      name: 'browserless web panel distinguishes bait hold release and enemy approach actions',
-      got: (() => {
+      }, 'true|true|true|true|true|true|true|true|true|true|true|true|true|true|true'),
+    checkCase('browserless web panel distinguishes bait hold release and enemy approach actions',
+      () => {
         const panelText = renderBrowserlessWebPanel();
         const panelScript = panelText.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         return String([
@@ -40609,12 +37014,9 @@ async function runSelfTest() {
           panelScript.includes("'best-opportunity': '综合收益最高'"),
           panelScript.includes("reason === 'best-opportunity' || reason === 'best-opportunity-coin'")
         ].every(Boolean));
-      })(),
-      want: 'true'
-    },
-    {
-      name: 'browserless web panel renders live battle card and offline exit reason',
-      got: (() => {
+      }, 'true'),
+    checkCase('browserless web panel renders live battle card and offline exit reason',
+      () => {
         const panelText = renderBrowserlessWebPanel();
         const panelScript = panelText.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         return String([
@@ -40682,12 +37084,9 @@ async function runSelfTest() {
           panelText.indexOf('id="actionDetails"') < panelText.indexOf('id="battlePanel"'),
           panelText.indexOf('id="battlePanel"') < panelText.indexOf('class="stats-grid"')
         ].every(Boolean));
-      })(),
-      want: 'true'
-    },
-    {
-      name: 'browserless confirmed leave evidence preserves server hp after trigger',
-      got: (() => {
+      }, 'true'),
+    checkCase('browserless confirmed leave evidence preserves server hp after trigger',
+      () => {
         const event = attachConfirmedLeaveEvidence({
           reason: 'combat-hp-disadvantage-leave',
           detail: {
@@ -40744,12 +37143,9 @@ async function runSelfTest() {
           pendingStartHpEvent.leaveConfirmation.selfHp,
           pendingStartHpEvent.leaveConfirmation.hpLossAfterTrigger
         ].join('|');
-      })(),
-      want: '2026-07-17T01:22:34.719Z|77|100|80|3|leave-response|true|97|94|3|2026-07-27T16:51:47.841Z|76|55|21'
-    },
-    {
-      name: 'browserless compact movement-stall exit reads production lastDecision shape',
-      got: (() => {
+      }, '2026-07-17T01:22:34.719Z|77|100|80|3|leave-response|true|97|94|3|2026-07-27T16:51:47.841Z|76|55|21'),
+    checkCase('browserless compact movement-stall exit reads production lastDecision shape',
+      () => {
         const status = buildCompactBrowserlessStatus({
           recentExits: [{
             at: '2026-07-27T16:30:53.589Z',
@@ -40809,12 +37205,9 @@ async function runSelfTest() {
           status.recentExit.leaveConfirmation.selfHp,
           status.recentExit.leaveConfirmation.triggerSelfHp
         ].join('|');
-      })(),
-      want: 'Beicho|1789|Beicho|167|100|97|79|73|41|30|2|94|97'
-    },
-    {
-      name: 'browserless compact injury exit projects the full injury episode as battle hp',
-      got: (() => {
+      }, 'Beicho|1789|Beicho|167|100|97|79|73|41|30|2|94|97'),
+    checkCase('browserless compact injury exit projects the full injury episode as battle hp',
+      () => {
         const status = buildCompactBrowserlessStatus({
           recentExits: [{
             at: '2026-07-17T01:22:34.151Z',
@@ -40862,12 +37255,9 @@ async function runSelfTest() {
           status.recentExit.battle.selfHpEnd ?? 'unknown',
           status.recentExit.battle.selfDamage ?? 'unknown'
         ].join('|');
-      })(),
-      want: '80|100|86|80|6|20|7|77|3|100|80|20'
-    },
-    {
-      name: 'browserless web panel explains combat movement failure and low-hp recovery threat exits',
-      got: (() => {
+      }, '80|100|86|80|6|20|7|77|3|100|80|20'),
+    checkCase('browserless web panel explains combat movement failure and low-hp recovery threat exits',
+      () => {
         const panelText = renderBrowserlessWebPanel();
         return [
           panelText.includes("'combat-action-settlement-stalled': '战斗中移动指令失效，为避免原地承伤，主动退出'"),
@@ -40880,12 +37270,9 @@ async function runSelfTest() {
           panelText.includes("return 'WS状态帧'"),
           panelText.includes(BROWSERLESS_WEB_PANEL_VERSION)
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|true|true|true|true'
-    },
-    {
-      name: 'browserless compact exit preserves trigger hp evidence',
-      got: (() => {
+      }, 'true|true|true|true|true|true|true|true|true'),
+    checkCase('browserless compact exit preserves trigger hp evidence',
+      () => {
         const status = buildCompactBrowserlessStatus({
           recentExits: [{
             at: '2026-07-13T02:36:08.815Z',
@@ -40922,12 +37309,9 @@ async function runSelfTest() {
           status.recentExit.targetHpSource,
           status.recentExit.engagedTargets.map(target => target.name + ':' + target.hp).join(',')
         ].join('|');
-      })(),
-      want: 'combat-low-hp-disadvantage-leave|41|73|32|50|5|engaged-target-average|enemy:46,pressure:100'
-    },
-    {
-      name: 'browserless shutdown exit does not reuse an older combat battle summary',
-      got: (() => {
+      }, 'combat-low-hp-disadvantage-leave|41|73|32|50|5|engaged-target-average|enemy:46,pressure:100'),
+    checkCase('browserless shutdown exit does not reuse an older combat battle summary',
+      () => {
         const status = buildCompactBrowserlessStatus({
           runner: {
             currentAction: { kind: 'loop-wait', reason: 'snapshot-safety-retry' }
@@ -40974,12 +37358,9 @@ async function runSelfTest() {
           status.stats.offline.lastExitAt,
           status.stats.offline.lastExitRunId
         ].join('|');
-      })(),
-      want: 'true|shutdown-leave|2026-07-14T08:54:15.000Z|profit-live-20260714T085103157Z'
-    },
-    {
-      name: 'browserless offline combat target matches the exit battle target',
-      got: (() => {
+      }, 'true|shutdown-leave|2026-07-14T08:54:15.000Z|profit-live-20260714T085103157Z'),
+    checkCase('browserless offline combat target matches the exit battle target',
+      () => {
         const status = buildCompactBrowserlessStatus({
           runner: {
             currentAction: { kind: 'loop-wait', reason: 'combat-hp-disadvantage-leave' }
@@ -41033,12 +37414,9 @@ async function runSelfTest() {
           status.recentExit.battle.target.name,
           status.combat.target.userId === status.recentExit.battle.target.userId
         ].join('|');
-      })(),
-      want: 'false|Pboy|Pboy|true'
-    },
-    {
-      name: 'browserless third-party pressure keeps battle summary bound to combat metrics target',
-      got: (() => {
+      }, 'false|Pboy|Pboy|true'),
+    checkCase('browserless third-party pressure keeps battle summary bound to combat metrics target',
+      () => {
         const status = buildCompactBrowserlessStatus({
           recentExits: [{
             at: '2026-07-21T16:07:22.269Z',
@@ -41079,12 +37457,9 @@ async function runSelfTest() {
           status.recentExit.battle.targetHpEnd,
           status.recentExit.battle.selfHpEnd
         ].join('|');
-      })(),
-      want: '颓废咸鱼1号|100|yongren|36046|58|94'
-    },
-    {
-      name: 'browserless web panel labels a distinct pressure actor and non-hp exit state',
-      got: (() => {
+      }, '颓废咸鱼1号|100|yongren|36046|58|94'),
+    checkCase('browserless web panel labels a distinct pressure actor and non-hp exit state',
+      () => {
         const panelScript = renderBrowserlessWebPanel().match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         return [
           panelScript.includes("addRow(rowsOut, '退出威胁', targetLabel(exitThreat), true)"),
@@ -41097,12 +37472,9 @@ async function runSelfTest() {
           panelScript.includes("parts.push(name + ' ' + number(target.hp))"),
           panelScript.includes('if (engagedTargets.length <= 1 && hpGap !== null)')
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|true|true|true'
-    },
-    {
-      name: 'browserless miss-close exit preserves quantitative reason detail',
-      got: (() => {
+      }, 'true|true|true|true|true|true|true|true'),
+    checkCase('browserless miss-close exit preserves quantitative reason detail',
+      () => {
         const status = buildCompactBrowserlessStatus({
           recentExits: [{
             at: '2026-07-21T16:23:29.881Z',
@@ -41176,12 +37548,10 @@ async function runSelfTest() {
           missClose.exitRule,
           missCloseExitReasonTextCore(missClose)
         ].join('|');
-      })(),
-      want: '9736|8736|11405|8700|0.29|0.5|57|true|true|false|closer-range-control-failed|连续 30 秒无法稳定保持在 87m 内（近距占比 29%，要求至少 50%，起点 97m，退出时 114m，57 发未造成新伤害），为避免继续低效追击而主动退出'
-    },
-    {
-      name: 'browserless miss-close panel version and fallback prevent vague combat exit copy',
-      got: (() => {
+      },
+      '9736|8736|11405|8700|0.29|0.5|57|true|true|false|closer-range-control-failed|连续 30 秒无法稳定保持在 87m 内（近距占比 29%，要求至少 50%，起点 97m，退出时 114m，57 发未造成新伤害），为避免继续低效追击而主动退出'),
+    checkCase('browserless miss-close panel version and fallback prevent vague combat exit copy',
+      () => {
         const panelText = renderBrowserlessWebPanel();
         const panelScript = panelText.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         return [
@@ -41191,12 +37561,9 @@ async function runSelfTest() {
           panelScript.indexOf("if (/leave/i.test(text)) return '正在退出游戏';")
             < panelScript.indexOf("if (/combat/i.test(text)) return '正在处理打架';")
         ].join('|');
-      })(),
-      want: `${BROWSERLESS_WEB_PANEL_VERSION}|true|true|true`
-    },
-    {
-      name: 'browserless restart drain wait explains planned service restart',
-      got: (() => {
+      }, `${BROWSERLESS_WEB_PANEL_VERSION}|true|true|true`),
+    checkCase('browserless restart drain wait explains planned service restart',
+      () => {
         const status = buildCompactBrowserlessStatus({
           runner: {
             running: true,
@@ -41235,12 +37602,10 @@ async function runSelfTest() {
           panelScript.includes("if (reason === 'restart-drain-new-commitment-blocked') return '正在准备重启';"),
           panelScript.includes("'restart-drain-new-commitment-blocked': '程序正在准备重启，已暂停接取新的金币或战斗任务'")
         ].join('|');
-      })(),
-      want: 'restart-drain-new-commitment-blocked|true|程序正在准备重启，已暂停接取新的金币或战斗任务|程序正在准备重启，已暂停接取新的战斗任务，等待当前任务安全结束|true|true'
-    },
-    {
-      name: 'browserless compact injury exit preserves recent battle summary',
-      got: (() => {
+      },
+      'restart-drain-new-commitment-blocked|true|程序正在准备重启，已暂停接取新的金币或战斗任务|程序正在准备重启，已暂停接取新的战斗任务，等待当前任务安全结束|true|true'),
+    checkCase('browserless compact injury exit preserves recent battle summary',
+      () => {
         const event = evaluateBrowserlessSafety({}, {
           nowMs: Date.parse('2026-07-13T08:04:46.324Z'),
           decision: {
@@ -41295,12 +37660,9 @@ async function runSelfTest() {
           battle.confirmedHits,
           battle.estimatedHitRate
         ].join('|');
-      })(),
-      want: 'injury-leave|self-left|Eason|2026-07-13T08:04:31.844Z|14480|100|73|unknown|27|51|42|17|40.5'
-    },
-    {
-      name: 'browserless late mango kill evidence reconciles an in-flight leave as victory',
-      got: (() => {
+      }, 'injury-leave|self-left|Eason|2026-07-13T08:04:31.844Z|14480|100|73|unknown|27|51|42|17|40.5'),
+    checkCase('browserless late mango kill evidence reconciles an in-flight leave as victory',
+      () => {
         const exitAt = '2026-07-17T09:09:42.776Z';
         const killAt = '2026-07-17T09:09:43.245Z';
         const rawExit = {
@@ -41362,12 +37724,9 @@ async function runSelfTest() {
           battle.killConfirmation.tick,
           stats.currentSession.kills
         ].join('|');
-      })(),
-      want: 'victory|mango|0|94|2026-07-17T09:09:43.245Z|1230433|1'
-    },
-    {
-      name: 'browserless same-id reappearance keeps an earlier kill separate from hp exit',
-      got: (() => {
+      }, 'victory|mango|0|94|2026-07-17T09:09:43.245Z|1230433|1'),
+    checkCase('browserless same-id reappearance keeps an earlier kill separate from hp exit',
+      () => {
         const exitAt = '2026-07-29T09:37:53.586Z';
         const killAt = '2026-07-29T09:37:46.124Z';
         const rawExit = {
@@ -41449,12 +37808,10 @@ async function runSelfTest() {
           panelScript.includes("addRow(rowsOut, '此前击杀'"),
           panelScript.includes("battle.targetReappearedAfterKill ? '交战窗口' : '战斗时间'")
         ].join('|');
-      })(),
-      want: 'false|true|self-left|100|54|true|true|2026-07-29T09:37:46.124Z|2026-07-29T09:37:53.586Z|self-left|100|54|true|true|true|true|true'
-    },
-    {
-      name: 'browserless compact pursuit exit rejects stale unrelated combat metrics',
-      got: (() => {
+      },
+      'false|true|self-left|100|54|true|true|2026-07-29T09:37:46.124Z|2026-07-29T09:37:53.586Z|self-left|100|54|true|true|true|true|true'),
+    checkCase('browserless compact pursuit exit rejects stale unrelated combat metrics',
+      () => {
         const status = buildCompactBrowserlessStatus({
           recentExits: [{
             at: '2026-07-14T05:16:59.753Z',
@@ -41509,12 +37866,9 @@ async function runSelfTest() {
           exit.target.invulnerable,
           exit.battle === null
         ].join('|');
-      })(),
-      want: '没头脑和不高兴|100|true|true'
-    },
-    {
-      name: 'browserless compact pursuit exit rejects stale same-player prior engagement after respawn',
-      got: (() => {
+      }, '没头脑和不高兴|100|true|true'),
+    checkCase('browserless compact pursuit exit rejects stale same-player prior engagement after respawn',
+      () => {
         const status = buildCompactBrowserlessStatus({
           stats: {
             currentSession: { online: false },
@@ -41561,12 +37915,9 @@ async function runSelfTest() {
           status.recentExit.target.name,
           status.recentExit.battle === null
         ].join('|');
-      })(),
-      want: 'pursuit-leave|颓废咸鱼1号|true'
-    },
-    {
-      name: 'browserless compact exit uses accepted shots and preserves combat healing',
-      got: (() => {
+      }, 'pursuit-leave|颓废咸鱼1号|true'),
+    checkCase('browserless compact exit uses accepted shots and preserves combat healing',
+      () => {
         const at = '2026-07-16T01:25:25.539Z';
         const status = buildCompactBrowserlessStatus({
           recentExits: [{
@@ -41619,12 +37970,9 @@ async function runSelfTest() {
           battle.confirmedHits,
           battle.estimatedHitRate
         ].join('|');
-      })(),
-      want: '100|70|36|6|92|23|72|3|133|130|130|23|17.7'
-    },
-    {
-      name: 'browserless web panel renders explicit login point safety result',
-      got: (() => {
+      }, '100|70|36|6|92|23|72|3|133|130|130|23|17.7'),
+    checkCase('browserless web panel renders explicit login point safety result',
+      () => {
         const panelText = renderBrowserlessWebPanel();
         const panelScript = panelText.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         const hiddenActionLabels = [
@@ -41698,12 +38046,10 @@ async function runSelfTest() {
           !panelScript.includes("pointText(s.self)"),
           hiddenActionLabels.every(label => !panelScript.includes("addRow(rowsOut, '" + label + "'"))
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true'
-    },
-    {
-      name: 'browserless web panel explains shutdown exits and confirmed leave snapshot waits',
-      got: (() => {
+      },
+      'true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true'),
+    checkCase('browserless web panel explains shutdown exits and confirmed leave snapshot waits',
+      () => {
         const panelText = renderBrowserlessWebPanel();
         const panelScript = panelText.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         return [
@@ -41717,12 +38063,9 @@ async function runSelfTest() {
           panelScript.includes("addRow(rowsOut, '不安全原因', unsafeReasonText(status));"),
           panelScript.includes("addRow(rowsOut, '等待原因', loginPointPendingReasonText(status));")
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|true|true|true|true'
-    },
-    {
-      name: 'browserless web panel separates offline exit reasons and keeps muted role metrics',
-      got: (() => {
+      }, 'true|true|true|true|true|true|true|true|true'),
+    checkCase('browserless web panel separates offline exit reasons and keeps muted role metrics',
+      () => {
         const panelText = renderBrowserlessWebPanel();
         const panelScript = panelText.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
         return [
@@ -41734,20 +38077,14 @@ async function runSelfTest() {
           panelScript.includes("{ text: integer(roleSelf?.drop), className: roleTitleMuted ? 'muted' : 'coin' }"),
           !panelScript.includes("setRichText('roleTitleMeta', [{ text: '已离线', className: 'muted' }], 'muted');")
         ].join('|');
-      })(),
-      want: `${BROWSERLESS_WEB_PANEL_VERSION}|true|true|true|true|true|true`
-    },
-    {
-      name: 'browserless runner self-test passes',
-      got: () => (async () => {
+      }, `${BROWSERLESS_WEB_PANEL_VERSION}|true|true|true|true|true|true`),
+    deferredCase('browserless runner self-test passes',
+      async () => {
         const result = await runBrowserlessRunnerSelfTest();
         return result.ok;
-      })(),
-      want: true
-    },
-    {
-      name: 'browserless non-combat settlement recovery is the only fast recovery context',
-      got: (() => {
+      }, true),
+    checkCase('browserless non-combat settlement recovery is the only fast recovery context',
+      () => {
         const ordinary = browserlessLoopPlan({
           ok: false,
           canary: {
@@ -41772,12 +38109,9 @@ async function runSelfTest() {
           Boolean(combat.transportRecovery),
           combat.reason
         ].join('|');
-      })(),
-      want: 'action-settlement-stalled|1000|true|ordinary-stall|false|combat-action-settlement-stalled'
-    },
-    {
-      name: 'browserless settlement recovery deadline starts one protected verified leave',
-      got: () => (async () => {
+      }, 'action-settlement-stalled|1000|true|ordinary-stall|false|combat-action-settlement-stalled'),
+    deferredCase('browserless settlement recovery deadline starts one protected verified leave',
+      async () => {
         const atMs = Date.parse('2026-08-01T00:00:10.000Z');
         const result = await runReadOnlyCanary({
           gameOrigin: 'https://example.test',
@@ -41809,22 +38143,16 @@ async function runSelfTest() {
           /^exit:/.test(String(result.safety.leavePending?.exitAttemptId || '')),
           result.safety.leavePending?.originalReason
         ].join('|');
-      })(),
-      want: 'transport-recovery-deadline-leave|true|true|true|transport-recovery-deadline-leave'
-    },
-    {
-      name: 'browserless settlement recovery window is bounded by config',
-      got: (() => {
+      }, 'transport-recovery-deadline-leave|true|true|true|transport-recovery-deadline-leave'),
+    checkCase('browserless settlement recovery window is bounded by config',
+      () => {
         const low = parseBrowserlessRunnerArgs(['--action-settlement-recovery-max-ms', '1'], {});
         const high = parseBrowserlessRunnerArgs(['--action-settlement-recovery-max-ms', '999999'], {});
         const normal = parseBrowserlessRunnerArgs([], {});
         return [low.actionSettlementRecoveryMaxMs, normal.actionSettlementRecoveryMaxMs, high.actionSettlementRecoveryMaxMs].join('|');
-      })(),
-      want: '3000|10000|30000'
-    },
-    {
-      name: 'browserless public config redacts target whitelist URL secrets',
-      got: (() => {
+      }, '3000|10000|30000'),
+    checkCase('browserless public config redacts target whitelist URL secrets',
+      () => {
         const config = publicConfig({
           gameOrigin: 'https://game.test',
           wsPath: '/ws',
@@ -41843,125 +38171,92 @@ async function runSelfTest() {
           config.targetWhitelistTimeoutMs,
           config.targetWhitelistMaxNames
         ].join('|');
-      })(),
-      want: 'false|true|/tmp/target-whitelist.json|1234|12'
-    },
-    {
-      name: 'final arbitration keeps recent safety action over profit',
-      got: (() => {
+      }, 'false|true|/tmp/target-whitelist.json|1234|12'),
+    checkCase('final arbitration keeps recent safety action over profit',
+      () => {
         bot.finalActionArbitration = null;
         applyFinalActionArbitrationForTest({ kind: 'flee', reason: 'avoid-invulnerable-target' }, 0);
         const action = applyFinalActionArbitrationForTest({ kind: 'coin', reason: 'best-opportunity-coin', target: { id: 1, amount: 1 } }, 120);
         bot.finalActionArbitration = null;
         return action.kind + ':' + action.reason + ':' + action.finalActionArbitration?.mode;
-      })(),
-      want: 'flee:avoid-invulnerable-target:hold-previous'
-    },
-    {
-      name: 'final arbitration keeps recent combat action over recovery',
-      got: (() => {
+      }, 'flee:avoid-invulnerable-target:hold-previous'),
+    checkCase('final arbitration keeps recent combat action over recovery',
+      () => {
         bot.finalActionArbitration = null;
         applyFinalActionArbitrationForTest({ kind: 'attack', reason: 'combat-burst-fire', combat: true, target: { id: 2, hp: 80 } }, 0);
         const action = applyFinalActionArbitrationForTest({ kind: 'recover', reason: 'wait-for-full-stamina-and-hp' }, 160);
         bot.finalActionArbitration = null;
         return action.kind + ':' + action.reason + ':' + action.finalActionArbitration?.mode;
-      })(),
-      want: 'attack:combat-burst-fire:hold-previous'
-    },
-    {
-      name: 'final arbitration does not keep profit over new combat',
-      got: (() => {
+      }, 'attack:combat-burst-fire:hold-previous'),
+    checkCase('final arbitration does not keep profit over new combat',
+      () => {
         bot.finalActionArbitration = null;
         applyFinalActionArbitrationForTest({ kind: 'coin', reason: 'best-opportunity-coin', target: { id: 1, amount: 1 } }, 0);
         const action = applyFinalActionArbitrationForTest({ kind: 'attack', reason: 'combat-burst-fire', combat: true, target: { id: 2, hp: 80 } }, 120);
         bot.finalActionArbitration = null;
         return action.kind + ':' + action.reason + ':' + Boolean(action.finalActionArbitration);
-      })(),
-      want: 'attack:combat-burst-fire:false'
-    },
-    {
-      name: 'low-drop active incoming bullet beats low-value coin inside attack range',
-      got: choose({
+      }, 'attack:combat-burst-fire:false'),
+    checkCase('low-drop active incoming bullet beats low-value coin inside attack range',
+      () => choose({
         local: [{ user_id: 2, x: 1000, y: 0, current_join_mode: 'Active', firing: true }],
         global: [{ user_id: 3, x: 2000, y: 0, death_reward_preview: 50 }],
         coins: [{ drop_id: 1, x: 10, y: 0, amount: 1 }],
         bullets: [{ ownerId: 2 }]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: 'low-drop active in range does not beat foot coin without incoming fire',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'attack'),
+    checkCase('low-drop active in range does not beat foot coin without incoming fire',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 2, x: 1000, y: 0, current_join_mode: 'Active', vx: 30, hp: 100 }],
         coins: [{ drop_id: 1, x: 10, y: 0, amount: 999 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'ordinary one coin near realtime active remains selectable',
-      got: (() => {
+      }).kind, 'coin'),
+    checkCase('ordinary one coin near realtime active remains selectable',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [{ user_id: 2, x: 11120, y: 0, native: true, current_join_mode: 'Active', vx: 30, hp: 100 }],
           coins: [{ drop_id: 1, x: 21731, y: 0, amount: 1, native: true }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'seek-coin:best-opportunity-visible-coin'
-    },
-    {
-      name: 'healthy high-value coin near realtime active uses normal opportunity path',
-      got: (() => {
+      }, 'seek-coin:best-opportunity-visible-coin'),
+    checkCase('healthy high-value coin near realtime active uses normal opportunity path',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [{ user_id: 2, x: 11120, y: 0, native: true, current_join_mode: 'Active', vx: 30, hp: 100 }],
           coins: [{ drop_id: 1, x: 21731, y: 0, amount: 10, native: true }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'seek-coin:best-opportunity-visible-coin'
-    },
-    {
-      name: 'low-drop retreat ignored active threat does not wait over foot coin',
-      got: (() => {
+      }, 'seek-coin:best-opportunity-visible-coin'),
+    checkCase('low-drop retreat ignored active threat does not wait over foot coin',
+      () => {
         bot.combatRetreatIgnore.set('2', Date.now() + 10000);
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 2, x: 1000, y: 0, current_join_mode: 'Active', vx: 30, hp: 100 }],
           coins: [{ drop_id: 1, x: 10, y: 0, amount: 999 }]
         });
         bot.combatRetreatIgnore.clear();
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'coin:foot-coin-priority'
-    },
-    {
-      name: 'high-drop retreat ignored active threat waits instead of taking foot coin',
-      got: (() => {
+      }, 'coin:foot-coin-priority'),
+    checkCase('high-drop retreat ignored active threat waits instead of taking foot coin',
+      () => {
         bot.combatRetreatIgnore.set('2', Date.now() + 10000);
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 2, x: 1000, y: 0, current_join_mode: 'Active', vx: 30, hp: 100, death_reward_preview: 10 }],
           coins: [{ drop_id: 1, x: 10, y: 0, amount: 1 }]
         });
         bot.combatRetreatIgnore.clear();
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'wait:combat-active-threat-wait'
-    },
-    {
-      name: 'profitable active combat wins when it beats safe coins',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, 'wait:combat-active-threat-wait'),
+    checkCase('profitable active combat wins when it beats safe coins',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 2, x: 1000, y: 0, current_join_mode: 'Active', vx: 30, death_reward_preview: 10 }],
         coins: [{ drop_id: 1, x: 5000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: 'active combat waits for long stamina budget before proactive fight',
-      got: (() => {
+      }).kind, 'attack'),
+    checkCase('active combat waits for long stamina budget before proactive fight',
+      () => {
         const action = choose({
           self: {
             user_id: 1,
@@ -41976,12 +38271,9 @@ async function runSelfTest() {
           coins: [{ drop_id: 1, x: 10, y: 0, amount: 999 }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'coin:foot-coin-priority'
-    },
-    {
-      name: 'active combat long stamina budget still allows incoming bullet defense',
-      got: choose({
+      }, 'coin:foot-coin-priority'),
+    checkCase('active combat long stamina budget still allows incoming bullet defense',
+      () => choose({
         self: {
           user_id: 1,
           x: 0,
@@ -41994,24 +38286,18 @@ async function runSelfTest() {
         local: [{ user_id: 2, x: 1000, y: 0, current_join_mode: 'Active', firing: true, hp: 100, death_reward_preview: 50 }],
         coins: [{ drop_id: 1, x: 10, y: 0, amount: 1 }],
         bullets: [{ ownerId: 2 }]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: 'active combat hp gap disadvantage observes instead of taking coin',
-      got: (() => {
+      }).kind, 'attack'),
+    checkCase('active combat hp gap disadvantage observes instead of taking coin',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 70, max_hp: 70, stamina_5s_remaining_milli: 10000 },
           local: [{ user_id: 2, x: 1000, y: 0, current_join_mode: 'Active', vx: 30, hp: 91, death_reward_preview: 30 }],
           coins: [{ drop_id: 1, x: 5000, y: 0, amount: 1 }]
         });
         return action.kind + ':' + action.reason + ':' + action.combatState?.disadvantageObservation?.kind + ':' + Boolean(action.combatState?.disadvantageObservation?.ready);
-      })(),
-      want: 'attack:combat-spacing:hp-gap:false'
-    },
-    {
-      name: 'healthy high-value visible coin beats active ballistic-close combat state',
-      got: (() => {
+      }, 'attack:combat-spacing:hp-gap:false'),
+    checkCase('healthy high-value visible coin beats active ballistic-close combat state',
+      () => {
         bot.combatTarget = {
           id: 2,
           at: Date.now(),
@@ -42025,18 +38311,15 @@ async function runSelfTest() {
           }
         };
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [{ user_id: 2, x: 1000, y: 0, current_join_mode: 'Active', vx: 30, hp: 100, death_reward_preview: 10 }],
           coins: [{ drop_id: 1, x: 5000, y: 0, amount: 30, native: true }]
         });
         bot.combatTarget = null;
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'coin:high-value-visible-coin-priority'
-    },
-    {
-      name: 'low hp existing combat is not interrupted by high-value coin',
-      got: (() => {
+      }, 'coin:high-value-visible-coin-priority'),
+    checkCase('low hp existing combat is not interrupted by high-value coin',
+      () => {
         bot.combatTarget = { id: 2, at: Date.now(), firstSeenAt: Date.now(), intent: 'defensive' };
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 40, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -42045,112 +38328,85 @@ async function runSelfTest() {
         });
         bot.combatTarget = null;
         return action.kind;
-      })(),
-      want: 'attack'
-    },
-    {
-      name: 'low hp no-threat high-value visible coin beats recovery wait',
-      got: (() => {
+      }, 'attack'),
+    checkCase('low hp no-threat high-value visible coin beats recovery wait',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 40, max_hp: 100, stamina_5s_remaining_milli: 10000 },
           coins: [{ drop_id: 1, x: 5000, y: 0, amount: 10, native: true }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'coin:high-value-visible-coin-priority'
-    },
-    {
-      name: 'healthy high-value coin away from invulnerable active beats flee',
-      got: (() => {
+      }, 'coin:high-value-visible-coin-priority'),
+    checkCase('healthy high-value coin away from invulnerable active beats flee',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [{ user_id: 4, x: 23000, y: 0, vx: -10, vy: 0, current_join_mode: 'Active', stamina_5s_remaining_milli: 10000, stamina_5s_limit_milli: 10000, invulnerable_remaining_ticks: 5 }],
           coins: [{ drop_id: 2, x: -18000, y: 0, amount: 10, native: true }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'coin:high-value-visible-coin-priority'
-    },
-    {
-      name: 'healthy high-value coin beats close invulnerable avoidance',
-      got: (() => {
+      }, 'coin:high-value-visible-coin-priority'),
+    checkCase('healthy high-value coin beats close invulnerable avoidance',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [{ user_id: 4, x: 12000, y: 0, vx: -10, vy: 0, current_join_mode: 'Active', stamina_5s_remaining_milli: 10000, stamina_5s_limit_milli: 10000, invulnerable_remaining_ticks: 5 }],
           coins: [{ drop_id: 2, x: 10000, y: 0, amount: 30, native: true }]
         });
         return action.kind + ':' + action.reason + ':' + action.id;
-      })(),
-      want: 'coin:high-value-visible-coin-priority:2'
-    },
-    {
-      name: 'healthy high-value coin overrides non-invulnerable close active combat',
-      got: (() => {
+      }, 'coin:high-value-visible-coin-priority:2'),
+    checkCase('healthy high-value coin overrides non-invulnerable close active combat',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [{ user_id: 4, x: 12000, y: 0, current_join_mode: 'Active', vx: -50, hp: 100, death_reward_preview: 20 }],
           coins: [{ drop_id: 2, x: 10000, y: 0, amount: 30, native: true }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'coin:high-value-visible-coin-priority'
-    },
-    {
-      name: 'healthy high-value coin overrides incoming bullet pressure',
-      got: (() => {
+      }, 'coin:high-value-visible-coin-priority'),
+    checkCase('healthy high-value coin overrides incoming bullet pressure',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [{ user_id: 4, x: 12000, y: 0, current_join_mode: 'Active', vx: -50, hp: 100, death_reward_preview: 20 }],
           bullets: [{ owner_id: 4, x: 9000, y: 0, vx: -500, vy: 0 }],
           coins: [{ drop_id: 2, x: 10000, y: 0, amount: 30, native: true }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'coin:high-value-visible-coin-priority'
-    },
-    {
-      name: 'low hp high-value coin does not override non-invulnerable close active combat',
-      got: (() => {
+      }, 'coin:high-value-visible-coin-priority'),
+    checkCase('low hp high-value coin does not override non-invulnerable close active combat',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 40, max_hp: 100, stamina_5s_remaining_milli: 10000 },
           local: [{ user_id: 4, x: 12000, y: 0, current_join_mode: 'Active', vx: -50, hp: 100, death_reward_preview: 20 }],
           coins: [{ drop_id: 2, x: 10000, y: 0, amount: 30, native: true }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'leave:combat-low-hp-leave'
-    },
-    {
-      name: 'near profitable active combat beats far snapshot cluster by yield',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, 'leave:combat-low-hp-leave'),
+    checkCase('near profitable active combat beats far snapshot cluster by yield',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 2, x: 1000, y: 0, current_join_mode: 'Active', vx: 30, death_reward_preview: 10 }],
         coins: [
           { drop_id: 11, x: 90000, y: 0, amount: 10, snapshot: true },
           { drop_id: 12, x: 94000, y: 1000, amount: 10, snapshot: true },
           { drop_id: 13, x: 98000, y: -1000, amount: 10, snapshot: true }
         ]
-      }).reason,
-      want: 'combat-spacing'
-    },
-    {
-      name: 'near afk drop target beats far snapshot cluster by yield',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).reason, 'combat-spacing'),
+    checkCase('near afk drop target beats far snapshot cluster by yield',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 3, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 8 }],
         coins: [
           { drop_id: 21, x: 90000, y: 0, amount: 4, snapshot: true },
           { drop_id: 22, x: 94000, y: 1000, amount: 4, snapshot: true },
           { drop_id: 23, x: 98000, y: -1000, amount: 4, snapshot: true }
         ]
-      }).reason,
-      want: 'best-opportunity-afk-drop-target'
-    },
-    {
-      name: 'visible afk target ignores richer snapshot-only coins',
-      got: (() => {
+      }).reason, 'best-opportunity-afk-drop-target'),
+    checkCase('visible afk target ignores richer snapshot-only coins',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 3, x: 10000, y: 0, native: true, current_join_mode: 'Passive', death_reward_preview: 3 }],
           coins: [
             { drop_id: 21, x: 90000, y: 0, amount: 50, snapshot: true },
@@ -42159,52 +38415,37 @@ async function runSelfTest() {
           ]
         });
         return action.reason + ':' + action.id;
-      })(),
-      want: 'best-opportunity-afk-drop-target:3'
-    },
-    {
-      name: 'low-drop opportunistic shot is skipped during near coin',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, 'best-opportunity-afk-drop-target:3'),
+    checkCase('low-drop opportunistic shot is skipped during near coin',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 3, x: 12000, y: 0, current_join_mode: 'Passive', death_reward_preview: 3 }],
         coins: [{ drop_id: 1, x: 10, y: 0, amount: 999 }]
-      }).opportunisticShot?.id,
-      want: undefined
-    },
-    {
-      name: 'low-drop opportunistic shot is skipped during medium coin',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).opportunisticShot?.id, undefined),
+    checkCase('low-drop opportunistic shot is skipped during medium coin',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 3, x: 12000, y: 0, current_join_mode: 'Passive', death_reward_preview: 3 }],
         coins: [{ drop_id: 1, x: 22000, y: 0, amount: 999 }]
-      }).opportunisticShot?.id,
-      want: undefined
-    },
-    {
-      name: 'near coin distance beats amount',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).opportunisticShot?.id, undefined),
+    checkCase('near coin distance beats amount',
+      () => choose({
+        self: restedSelf(),
         coins: [
           { drop_id: 1, x: 10, y: 0, amount: 1 },
           { drop_id: 2, x: 5000, y: 0, amount: 5 }
         ]
-      }).id,
-      want: 1
-    },
-    {
-      name: 'near coin beats far same-value snapshot coin by yield',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).id, 1),
+    checkCase('near coin beats far same-value snapshot coin by yield',
+      () => choose({
+        self: restedSelf(),
         coins: [
           { drop_id: 1, x: 100, y: 0, amount: 1 },
           { drop_id: 2, x: 128700, y: 0, amount: 1 }
         ]
-      }).id,
-      want: 1
-    },
-    {
-      name: 'higher roi farther coin beats nearer coin inside visible pool',
-      got: choose({
+      }).id, 1),
+    checkCase('higher roi farther coin beats nearer coin inside visible pool',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 100000 },
         coins: [
           { drop_id: 1, x: 15000, y: 0, amount: 1 },
@@ -42213,14 +38454,11 @@ async function runSelfTest() {
           // arbitration.
           { drop_id: 2, x: 40000, y: 0, amount: 30 }
         ]
-      }).id,
-      want: 2
-    },
-    {
-      name: 'similar stamina roi targets choose immediately',
-      got: (() => {
+      }).id, 2),
+    checkCase('similar stamina roi targets choose immediately',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           coins: [
             { drop_id: 1, x: 10000, y: 0, amount: 10 },
             { drop_id: 2, x: 12000, y: 0, amount: 12 }
@@ -42228,12 +38466,9 @@ async function runSelfTest() {
         });
         bot.opportunityChoice = null;
         return action.id;
-      })(),
-      want: 1
-    },
-	    {
-	      name: 'held similar roi target prevents target jitter without route overlap',
-	      got: (() => {
+      }, 1),
+    checkCase('held similar roi target prevents target jitter without route overlap',
+      () => {
 	        const t = Date.now();
 	        bot.opportunityChoice = { key: 'coin:2', until: t + cfg.opportunitySwitchHoldMs, at: t, score: 651000 };
         const action = choose({
@@ -42245,12 +38480,9 @@ async function runSelfTest() {
         });
         bot.opportunityChoice = null;
         return action.id;
-	      })(),
-	      want: 2
-	    },
-    {
-      name: 'oscillating opportunity pair locks after repeated switches',
-      got: (() => {
+	      }, 2),
+    checkCase('oscillating opportunity pair locks after repeated switches',
+      () => {
         bot.opportunitySwitchLock = null;
         bot.opportunityChoice = { key: 'coin:1', type: 'coin', id: 1, until: 0, at: Date.now(), score: 600000 };
         const picked = [];
@@ -42270,12 +38502,9 @@ async function runSelfTest() {
         bot.opportunityChoice = null;
         bot.opportunitySwitchLock = null;
         return picked.join(',') + ':' + lockedKey;
-      })(),
-      want: '2,1,1,1,1,1:coin:1'
-    },
-	    {
-	      name: 'missing held coin prevents visible coin jitter',
-	      got: (() => {
+      }, '2,1,1,1,1,1:coin:1'),
+    checkCase('missing held coin prevents visible coin jitter',
+      () => {
 	        const t = Date.now();
 	        bot.opportunityChoice = {
 	          key: 'coin:1',
@@ -42294,7 +38523,7 @@ async function runSelfTest() {
 	          until: t + cfg.opportunitySwitchHoldMs
 	        };
 		        const action = choose({
-		          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+		          self: restedSelf(),
 		          coins: [
 		            { drop_id: 2, x: 15100, y: 0, amount: 1 }
 		          ],
@@ -42302,12 +38531,9 @@ async function runSelfTest() {
 		        });
 		        bot.opportunityChoice = null;
 		        return String(action.id) + ':' + Boolean(action.missingHold);
-		      })(),
-		      want: '1:true'
-		    },
-		    {
-		      name: 'visible missing held coin switches to current visible coin',
-		      got: (() => {
+		      }, '1:true'),
+    checkCase('visible missing held coin switches to current visible coin',
+      () => {
 		        const t = Date.now();
 		        bot.opportunityChoice = {
 		          key: 'coin:1',
@@ -42326,7 +38552,7 @@ async function runSelfTest() {
 		          until: t + cfg.opportunitySwitchHoldMs
 		        };
 		        const action = choose({
-		          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+		          self: restedSelf(),
 		          coins: [
 		            { drop_id: 2, x: 15100, y: 0, amount: 1, native: true }
 		          ]
@@ -42336,16 +38562,13 @@ async function runSelfTest() {
 		        bot.ignoredCoins.delete('1');
 		        bot.lastCoinClearReason = '';
 		        return result;
-		      })(),
-		      want: '2:false:visible-coin-disappeared:true'
-		    },
-		    {
-		      name: 'closer same-value coin beats sticky older far coin',
-      got: (() => {
+		      }, '2:false:visible-coin-disappeared:true'),
+    checkCase('closer same-value coin beats sticky older far coin',
+      () => {
         bot.lastTarget = { kind: 'coin', id: 2 };
         bot.lastTargetAt = Date.now();
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           coins: [
             { drop_id: 1, x: 15000, y: 0, amount: 1 },
             { drop_id: 2, x: 21300, y: 0, amount: 1 }
@@ -42354,49 +38577,34 @@ async function runSelfTest() {
         bot.lastTarget = null;
         bot.lastTargetAt = 0;
         return action.id;
-      })(),
-      want: 1
-    },
-    {
-      name: 'local snapshot coin does not beat visible native coin',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, 1),
+    checkCase('local snapshot coin does not beat visible native coin',
+      () => choose({
+        self: restedSelf(),
         coins: [
           { drop_id: 1, x: 5000, y: 0, amount: 1, native: true },
           { drop_id: 1034, x: 18500, y: 0, amount: 50, snapshot: true }
         ]
-      }).id,
-      want: 1
-    },
-    {
-      name: 'local snapshot-only coin is not chased',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).id, 1),
+    checkCase('local snapshot-only coin is not chased',
+      () => choose({
+        self: restedSelf(),
         coins: [{ drop_id: 1034, x: 18500, y: 0, amount: 50, snapshot: true }]
-      }).reason,
-      want: 'wait-for-visible-coin-refresh'
-    },
-    {
-      name: '500m snapshot-only coin is suppressed by realtime authority',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('500m snapshot-only coin is suppressed by realtime authority',
+      () => choose({
+        self: restedSelf(),
         coins: [{ drop_id: 1034, x: 50000, y: 0, amount: 50, snapshot: true }]
-      }).reason,
-      want: 'wait-for-visible-coin-refresh'
-    },
-    {
-      name: 'native nearby coin with snapshot metadata uses visible coin reason',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('native nearby coin with snapshot metadata uses visible coin reason',
+      () => choose({
+        self: restedSelf(),
         coins: [{ drop_id: 639, x: 4800, y: 0, amount: 1, native: true, snapshot: true, snapshotMembers: 1 }]
-      }).reason,
-      want: 'best-opportunity-coin'
-    },
-    {
-      name: 'local realtime coin inside 500m blocks far snapshot field',
-      got: (() => {
+      }).reason, 'best-opportunity-coin'),
+    checkCase('local realtime coin inside 500m blocks far snapshot field',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           coins: [
             { drop_id: 1, x: 49000, y: 0, amount: 1, native: true },
             { drop_id: 2, x: 126200, y: 0, amount: 1, snapshot: true },
@@ -42405,17 +38613,12 @@ async function runSelfTest() {
           ]
         });
         return action.id + ':' + action.reason;
-      })(),
-      want: '1:best-opportunity-visible-coin'
-    },
-    {
-      name: 'same-value coin score distinguishes 150m from 227m',
-      got: scoreCoinOpportunity({ amount: 1, distance: 150 }) > scoreCoinOpportunity({ amount: 1, distance: 227 }),
-      want: true
-    },
-    {
-      name: 'richer far coin can beat near coin when yield is higher',
-      got: choose({
+      }, '1:best-opportunity-visible-coin'),
+    checkCase('same-value coin score distinguishes 150m from 227m',
+      () => scoreCoinOpportunity({ amount: 1, distance: 150 }) > scoreCoinOpportunity({ amount: 1, distance: 227 }),
+      true),
+    checkCase('richer far coin can beat near coin when yield is higher',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 100000 },
         coins: [
           { drop_id: 1, x: 2000, y: 0, amount: 1 },
@@ -42423,30 +38626,21 @@ async function runSelfTest() {
           // yield, rather than an aggregate route's first leg, is selected.
           { drop_id: 2, x: 30000, y: 0, amount: 200 }
         ]
-      }).id,
-      want: 2
-    },
-    {
-      name: 'near drop three afk target beats far single coin by roi',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).id, 2),
+    checkCase('near drop three afk target beats far single coin by roi',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 33, x: 12000, y: 0, current_join_mode: 'Passive', death_reward_preview: 3 }],
         coins: [{ drop_id: 1, x: 22000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: '400m high-value visible coin beats low in-range afk drop by roi',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'attack'),
+    checkCase('400m high-value visible coin beats low in-range afk drop by roi',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 33, x: 12000, y: 0, current_join_mode: 'Passive', death_reward_preview: 3 }],
         coins: [{ drop_id: 1, x: 40000, y: 0, amount: 50, native: true }]
-      }).reason,
-      want: 'best-opportunity-visible-coin'
-    },
-    {
-      name: 'visible high afk drop beats opposite one coin by stamina roi',
-      got: (() => {
+      }).reason, 'best-opportunity-visible-coin'),
+    checkCase('visible high afk drop beats opposite one coin by stamina roi',
+      () => {
         const t = Date.now();
         bot.opportunityAfkStamina.set('33', {
           stamina5s: 10000,
@@ -42456,35 +38650,29 @@ async function runSelfTest() {
           consumedAt: 0
         });
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           global: [{ user_id: 33, x: 49000, y: 0, current_join_mode: 'Passive', stamina_5s_remaining_milli: 10000, death_reward_preview: 20 }],
           coins: [{ drop_id: 1, x: -5000, y: 0, amount: 1, native: true }]
         });
         bot.opportunityAfkStamina.clear();
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'seek-enemy:approach-afk-drop-target'
-    },
-    {
-      name: 'new out-of-range full-stamina afk target can be chased immediately',
-      got: (() => {
+      }, 'seek-enemy:approach-afk-drop-target'),
+    checkCase('new out-of-range full-stamina afk target can be chased immediately',
+      () => {
         bot.opportunityChoice = null;
         bot.opportunitySwitchLock = null;
         bot.opportunityAfkStamina.clear();
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           global: [{ user_id: 8801, x: 49000, y: 0, current_join_mode: 'Passive', stamina_5s_remaining_milli: 10000, death_reward_preview: 20 }],
           coins: [{ drop_id: 1, x: -5000, y: 0, amount: 1, native: true }]
         });
         const cooldownUntil = bot.opportunityAfkStamina.get('8801')?.cooldownUntil || 0;
         bot.opportunityAfkStamina.clear();
         return action.kind + ':' + action.reason + ':' + cooldownUntil;
-      })(),
-      want: 'seek-enemy:approach-afk-drop-target:0'
-    },
-    {
-      name: 'observed out-of-range afk target can be chased after stamina window',
-      got: (() => {
+      }, 'seek-enemy:approach-afk-drop-target:0'),
+    checkCase('observed out-of-range afk target can be chased after stamina window',
+      () => {
         bot.opportunityChoice = null;
         bot.opportunitySwitchLock = null;
         bot.opportunityAfkStamina.clear();
@@ -42497,22 +38685,19 @@ async function runSelfTest() {
           consumedAt: 0
         });
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           global: [{ user_id: 8804, x: 49000, y: 0, current_join_mode: 'Passive', stamina_5s_remaining_milli: 10000, death_reward_preview: 20 }],
           coins: [{ drop_id: 1, x: -5000, y: 0, amount: 1, native: true }]
         });
         bot.opportunityAfkStamina.clear();
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'seek-enemy:approach-afk-drop-target'
-    },
-    {
-      name: 'out-of-range afk target cools down after observed stamina drop',
-      got: (() => {
+      }, 'seek-enemy:approach-afk-drop-target'),
+    checkCase('out-of-range afk target cools down after observed stamina drop',
+      () => {
         bot.opportunityChoice = null;
         bot.opportunitySwitchLock = null;
         bot.opportunityAfkStamina.clear();
-        const self = { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 };
+        const self = restedSelf();
         const coin = { drop_id: 1, x: -5000, y: 0, amount: 1, native: true };
         choose({
           self,
@@ -42526,165 +38711,117 @@ async function runSelfTest() {
         });
         bot.opportunityAfkStamina.clear();
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'coin:best-opportunity-coin'
-    },
-    {
-      name: 'in-range afk target ignores stamina cooldown',
-      got: (() => {
+      }, 'coin:best-opportunity-coin'),
+    checkCase('in-range afk target ignores stamina cooldown',
+      () => {
         bot.opportunityChoice = null;
         bot.opportunitySwitchLock = null;
         bot.opportunityAfkStamina.clear();
         bot.opportunityAfkStamina.set('8803', { cooldownUntil: Date.now() + cfg.opportunityAfkStaminaCooldownMs, lastSeenAt: Date.now(), stamina5s: 8000, consumedAt: Date.now() });
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 8803, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 20 }],
           coins: [{ drop_id: 1, x: 8000, y: 0, amount: 1, native: true }]
         });
         bot.opportunityAfkStamina.clear();
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'attack:best-opportunity-afk-drop-target'
-    },
-    {
-      name: 'near high afk drop beats low coin by value',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, 'attack:best-opportunity-afk-drop-target'),
+    checkCase('near high afk drop beats low coin by value',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 17, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 17 }],
         coins: [{ drop_id: 1, x: 8000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: 'attack-range afk drop shoots without combat state',
-      got: (() => {
+      }).kind, 'attack'),
+    checkCase('attack-range afk drop shoots without combat state',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 17, x: 13000, y: 0, current_join_mode: 'Passive', death_reward_preview: 17 }],
           coins: [{ drop_id: 1, x: 8000, y: 0, amount: 1 }]
         });
         return action.kind + ':' + Boolean(action.combat);
-      })(),
-      want: 'attack:false'
-    },
-    {
-      name: 'full hp does not approach moving enemy outside combat range',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, 'attack:false'),
+    checkCase('full hp does not approach moving enemy outside combat range',
+      () => choose({
+        self: restedSelf(),
         global: [{ user_id: 17, x: 24000, y: 0, current_join_mode: 'Passive', vx: 20, death_reward_preview: 17 }],
         coins: [{ drop_id: 1, x: 6000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'near richer coin beats far marginal drop',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('near richer coin beats far marginal drop',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 17, x: 18000, y: 0, current_join_mode: 'Passive', death_reward_preview: 12 }],
         coins: [{ drop_id: 1, x: 1000, y: 0, amount: 20 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'passive bystander in combat range does not interrupt coin',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('passive bystander in combat range does not interrupt coin',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 2, x: 6000, y: 0, current_join_mode: 'Passive' }],
         coins: [{ drop_id: 1, x: 5000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'touching passive in combat range does not interrupt full hp coin',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('touching passive in combat range does not interrupt full hp coin',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 2, x: 80, y: 0, current_join_mode: 'Passive' }],
         coins: [{ drop_id: 1, x: 5000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'stationary passive in combat range does not start combat',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('stationary passive in combat range does not start combat',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 2, x: 1500, y: 0, current_join_mode: 'Passive' }],
         coins: [{ drop_id: 1, x: 5000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'near coin beats higher far afk drop by yield',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('near coin beats higher far afk drop by yield',
+      () => choose({
+        self: restedSelf(),
         global: [{ user_id: 4, x: 20000, y: 0, death_reward_preview: 7 }],
         coins: [{ drop_id: 2, x: 3000, y: 0, amount: 5 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'higher medium coin beats lower far afk drop target',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('higher medium coin beats lower far afk drop target',
+      () => choose({
+        self: restedSelf(),
         global: [{ user_id: 4, x: 20000, y: 0, death_reward_preview: 7 }],
         coins: [{ drop_id: 2, x: 22000, y: 0, amount: 8 }]
-      }).kind,
-      want: 'seek-coin'
-    },
-    {
-      name: 'far snapshot coin outside local range is ignored',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'seek-coin'),
+    checkCase('far snapshot coin outside local range is ignored',
+      () => choose({
+        self: restedSelf(),
         global: [{ user_id: 4, x: 20000, y: 0, current_join_mode: 'Active', vx: -50, death_reward_preview: 7 }],
         coins: [{ drop_id: 2, x: 52000, y: 0, amount: 5, snapshot: true }]
-      }).reason,
-      want: 'wait-for-visible-coin-refresh'
-    },
-	    {
-	      name: 'single far low-value snapshot coin waits for visible refresh',
-	      got: choose({
-	        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('single far low-value snapshot coin waits for visible refresh',
+      () => choose({
+	        self: restedSelf(),
 	        coins: [{ drop_id: 2, x: 52000, y: 0, amount: 1, snapshot: true }],
 	        snapshotWaitAgeMs: 59999
-	      }).reason,
-	      want: 'wait-for-visible-coin-refresh'
-	    },
-	    {
-	      name: 'single far low-value snapshot coin is still ignored after idle timeout',
-	      got: choose({
-	        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+	      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('single far low-value snapshot coin is still ignored after idle timeout',
+      () => choose({
+	        self: restedSelf(),
 	        coins: [{ drop_id: 2, x: 52000, y: 0, amount: 1, snapshot: true }],
 	        snapshotWaitAgeMs: 60000
-	      }).reason,
-	      want: 'wait-for-visible-coin-refresh'
-	    },
-    {
-      name: 'far snapshot coin cluster is ignored',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+	      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('far snapshot coin cluster is ignored',
+      () => choose({
+        self: restedSelf(),
         coins: [
           { drop_id: 2, x: 52000, y: 0, amount: 1, snapshot: true },
           { drop_id: 3, x: 56000, y: 2000, amount: 1, snapshot: true },
           { drop_id: 4, x: 59000, y: -1000, amount: 1, snapshot: true }
         ]
-      }).reason,
-      want: 'wait-for-visible-coin-refresh'
-    },
-	    {
-	      name: 'far snapshot coin cluster does not create snapshot field reason',
-	      got: choose({
-	        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('far snapshot coin cluster does not create snapshot field reason',
+      () => choose({
+	        self: restedSelf(),
 	        coins: [
 	          { drop_id: 2, x: 52000, y: 0, amount: 1, snapshot: true },
 	          { drop_id: 3, x: 56000, y: 2000, amount: 1, snapshot: true },
 	          { drop_id: 4, x: 59000, y: -1000, amount: 1, snapshot: true }
 	        ]
-	      }).reason,
-	      want: 'wait-for-visible-coin-refresh'
-	    },
-	    {
-	      name: 'near known coin field beats farther snapshot field by ROI',
-	      got: choose({
-	        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+	      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('near known coin field beats farther snapshot field by ROI',
+      () => choose({
+	        self: restedSelf(),
 	        coins: [
 	          { drop_id: 11, x: 30000, y: 0, amount: 1 },
 	          { drop_id: 12, x: 32000, y: 1000, amount: 1 },
@@ -42693,14 +38830,11 @@ async function runSelfTest() {
 	          { drop_id: 22, x: 94000, y: 2000, amount: 1, snapshot: true },
 	          { drop_id: 23, x: 97000, y: -1000, amount: 1, snapshot: true }
 	        ]
-	      }).reason,
-	      want: 'migrate-to-known-field'
-	    },
-    {
-      name: 'near realtime coin remains first target before known field route',
-      got: (() => {
+	      }).reason, 'migrate-to-known-field'),
+    checkCase('near realtime coin remains first target before known field route',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
 	          coins: [
 	            { drop_id: 1, x: 20000, y: 0, amount: 1, native: true },
 	            { drop_id: 11, x: 34000, y: 0, amount: 1, native: true },
@@ -42709,70 +38843,49 @@ async function runSelfTest() {
           ]
         });
         return action.id + ':' + action.reason + ':' + action.coinRoute?.ids?.join(',') + ':' + action.coinRoute?.legCount;
-      })(),
-      want: '1:best-opportunity-coin-route:1,11,12:3'
-    },
-	    {
-	      name: 'no coin fallback waits for visible coin refresh',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 }
-      }).reason,
-      want: 'wait-for-visible-coin-refresh'
-    },
-    {
-      name: 'low hp waits instead of chasing',
-      got: choose({
+      }, '1:best-opportunity-coin-route:1,11,12:3'),
+    checkCase('no coin fallback waits for visible coin refresh',
+      () => choose({
+        self: restedSelf()
+      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('low hp waits instead of chasing',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 14 },
         global: [{ user_id: 4, x: 30000, y: 0, death_reward_preview: 7 }],
         coins: [{ drop_id: 2, x: 1000, y: 0, amount: 5 }]
-      }).kind,
-      want: 'recover'
-    },
-	    {
-	      name: 'low hp disadvantage in combat leaves immediately',
-	      got: choose({
+      }).kind, 'recover'),
+    checkCase('low hp disadvantage in combat leaves immediately',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 14 },
         global: [{ user_id: 4, x: 1000, y: 0, death_reward_preview: 7 }],
         coins: [{ drop_id: 2, x: 100, y: 0, amount: 5 }],
         bullets: [{ owner_id: 4, x: 900, y: 0, vx: -100, vy: 0 }]
-      }).kind,
-	      want: 'leave'
-	    },
-    {
-      name: 'combat leave uses emergency spacing cover while exit is pending',
-      got: (() => {
+      }).kind, 'leave'),
+    checkCase('combat leave uses emergency spacing cover while exit is pending',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 40, stamina_5s_remaining_milli: 10000 },
           local: [{ user_id: 4, x: 1000, y: 0, current_join_mode: 'Passive', hp: 80, firing: true, death_reward_preview: 20 }],
           bullets: [{ owner_id: 4, x: 900, y: 0, vx: -100, vy: 0 }]
         });
         return action.kind + ':' + action.reason + ':' + action.dx + ':' + action.dy + ':' + Boolean(action.shoot) + ':' + action.combatCover?.reason;
-      })(),
-      want: 'leave:combat-low-hp-leave:-1:0:true:combat-leave-spacing'
-    },
-    {
-      name: 'active combat hp disadvantage leaves before taking a bullet',
-      got: choose({
+      }, 'leave:combat-low-hp-leave:-1:0:true:combat-leave-spacing'),
+    checkCase('active combat hp disadvantage leaves before taking a bullet',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 40, max_hp: 100, stamina_5s_remaining_milli: 10000 },
         local: [{ user_id: 4, x: 1000, y: 0, current_join_mode: 'Active', hp: 80, death_reward_preview: 20 }]
-      }).reason,
-      want: 'combat-low-hp-leave'
-    },
-    {
-      name: 'combat leave cover honors short stamina exhaustion',
-      got: (() => {
+      }).reason, 'combat-low-hp-leave'),
+    checkCase('combat leave cover honors short stamina exhaustion',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 40, stamina_5s_remaining_milli: 100 },
           local: [{ user_id: 4, x: 1000, y: 0, current_join_mode: 'Passive', hp: 80, firing: true, death_reward_preview: 20 }],
           bullets: [{ owner_id: 4, x: 900, y: 0, vx: -100, vy: 0 }]
         });
         return action.kind + ':' + action.dx + ':' + action.dy + ':' + Boolean(action.shoot) + ':' + action.combatCover?.movementSuppressed?.reason;
-      })(),
-      want: 'leave:0:0:false:stamina-5s-exhausted'
-    },
-    {
-      name: 'combat low hp exit summary includes target and hp details',
-      got: (() => {
+      }, 'leave:0:0:false:stamina-5s-exhausted'),
+    checkCase('combat low hp exit summary includes target and hp details',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 40, stamina_5s_remaining_milli: 10000 },
           local: [{ user_id: 4, name: '影', x: 1000, y: 0, current_join_mode: 'Passive', hp: 80, firing: true, death_reward_preview: 20 }]
@@ -42781,40 +38894,28 @@ async function runSelfTest() {
           && action.exitSummary.includes('血量40不足50')
           && action.exitSummary.includes('对方血量80')
           && action.exitSummary.includes('劣势退出');
-      })(),
-      want: true
-    },
-	    {
-	      name: 'critical hp combat leaves even when target hp is lower',
-	      got: choose({
+      }, true),
+    checkCase('critical hp combat leaves even when target hp is lower',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 19, stamina_5s_remaining_milli: 10000 },
         local: [{ user_id: 4, x: 1000, y: 0, current_join_mode: 'Passive', hp: 5, firing: true, death_reward_preview: 20 }]
-	      }).reason,
-	      want: 'combat-critical-hp-leave'
-	    },
-    {
-      name: 'combat critical exit summary includes emergency threshold',
-      got: choose({
+	      }).reason, 'combat-critical-hp-leave'),
+    checkCase('combat critical exit summary includes emergency threshold',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 19, stamina_5s_remaining_milli: 10000 },
         local: [{ user_id: 4, name: '强敌', x: 1000, y: 0, current_join_mode: 'Passive', hp: 5, firing: true, death_reward_preview: 20 }]
-      }).exitSummary,
-      want: '与强敌战斗，血量19低于20，紧急退出'
-    },
-    {
-      name: 'high hp combat gap observes before leaving',
-      got: (() => {
+      }).exitSummary, '与强敌战斗，血量19低于20，紧急退出'),
+    checkCase('high hp combat gap observes before leaving',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 70, stamina_5s_remaining_milli: 10000 },
           local: [{ user_id: 4, x: 10000, y: 0, current_join_mode: 'Passive', hp: 91, firing: true, death_reward_preview: 20 }]
         });
         const observation = action.combatState?.disadvantageObservation;
         return action.kind + ':' + action.reason + ':' + observation?.kind + ':' + Boolean(observation?.ready);
-      })(),
-      want: 'attack:combat-tangent-dodge:hp-gap:false'
-    },
-    {
-      name: 'confirmed high hp combat gap leaves after observation',
-      got: (() => {
+      }, 'attack:combat-tangent-dodge:hp-gap:false'),
+    checkCase('confirmed high hp combat gap leaves after observation',
+      () => {
         const t = Date.now();
         bot.combatTarget = {
           id: 4,
@@ -42836,20 +38937,14 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.combatDisadvantageObservation = null;
         return action.reason + ':' + action.combatState?.disadvantageObservation?.kind + ':' + Boolean(action.combatState?.disadvantageObservation?.ready);
-      })(),
-      want: 'combat-hp-disadvantage-leave:hp-gap:true'
-    },
-    {
-      name: 'recovering combat gap at threshold keeps fighting',
-      got: choose({
+      }, 'combat-hp-disadvantage-leave:hp-gap:true'),
+    checkCase('recovering combat gap at threshold keeps fighting',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 70, stamina_5s_remaining_milli: 10000 },
         local: [{ user_id: 4, x: 10000, y: 0, current_join_mode: 'Passive', hp: 90, firing: true, death_reward_preview: 20 }]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: 'low hp no-damage combat keeps fighting without disadvantage',
-      got: (() => {
+      }).kind, 'attack'),
+    checkCase('low hp no-damage combat keeps fighting without disadvantage',
+      () => {
         bot.combatTarget = { id: 4, at: Date.now() - 16000, lastDamageAt: Date.now() - 16000, hp: 65 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 60, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -42857,12 +38952,9 @@ async function runSelfTest() {
         );
         bot.combatTarget = null;
         return action.kind + ':' + action.reason + ':' + Boolean(action.shoot) + ':' + Boolean(action.forceShoot) + ':' + (Number(action.combatState?.noDamageMs || 0) >= cfg.combatLowHpNoDamageLeaveMs);
-      })(),
-      want: 'attack:combat-tangent-dodge:true:false:true'
-    },
-    {
-      name: 'low hp recent damage keeps fighting instead of no-damage leave',
-      got: (() => {
+      }, 'attack:combat-tangent-dodge:true:false:true'),
+    checkCase('low hp recent damage keeps fighting instead of no-damage leave',
+      () => {
         bot.combatTarget = { id: 4, at: Date.now() - 16000, lastDamageAt: Date.now() - 500, hp: 65 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 60, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -42870,20 +38962,14 @@ async function runSelfTest() {
         );
         bot.combatTarget = null;
         return action.kind;
-      })(),
-      want: 'attack'
-    },
-    {
-      name: 'recovering fights non-invulnerable moving enemy already in range',
-      got: choose({
+      }, 'attack'),
+    checkCase('recovering fights non-invulnerable moving enemy already in range',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 70, stamina_5s_remaining_milli: 10000 },
         local: [{ user_id: 4, x: 12000, y: 0, current_join_mode: 'Passive', vx: 30, death_reward_preview: 7 }]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: 'recovering keeps engaged stationary target in combat',
-      got: (() => {
+      }).kind, 'attack'),
+    checkCase('recovering keeps engaged stationary target in combat',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now(), lastInRangeAt: Date.now(), reason: 'combat-attack' };
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -42891,12 +38977,9 @@ async function runSelfTest() {
         });
         bot.combatTarget = null;
         return action.kind + ':' + Boolean(action.combat) + ':' + action.target?.id;
-      })(),
-      want: 'attack:true:7'
-    },
-    {
-      name: 'recovering keeps engaged active combat target',
-      got: (() => {
+      }, 'attack:true:7'),
+    checkCase('recovering keeps engaged active combat target',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now(), lastInRangeAt: Date.now(), reason: 'combat-tangent-dodge' };
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 77, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -42904,12 +38987,9 @@ async function runSelfTest() {
         });
         bot.combatTarget = null;
         return action.kind + ':' + Boolean(action.combat) + ':' + action.target?.id;
-      })(),
-      want: 'attack:true:7'
-    },
-    {
-      name: 'recovering holds engaged combat target inside disengage range',
-      got: (() => {
+      }, 'attack:true:7'),
+    checkCase('recovering holds engaged combat target inside disengage range',
+      () => {
         bot.combatTarget = {
           id: 7,
           at: Date.now() - 1000,
@@ -42922,15 +39002,12 @@ async function runSelfTest() {
         });
         bot.combatTarget = null;
         return action.kind + ':' + Boolean(action.combat) + ':' + action.target?.id;
-      })(),
-      want: 'wait:true:7'
-    },
-    {
-      name: 'real incoming bullet shooter overrides engaged combat target',
-      got: (() => {
+      }, 'wait:true:7'),
+    checkCase('real incoming bullet shooter overrides engaged combat target',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now(), lastInRangeAt: Date.now(), reason: 'combat-attack' };
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [
             { user_id: 7, name: 'old', x: 10000, y: 0, current_join_mode: 'Active', hp: 100, death_reward_preview: 20 },
             { user_id: 8, name: 'shooter', x: 9000, y: 0, current_join_mode: 'Active', hp: 100, death_reward_preview: 20 }
@@ -42939,15 +39016,12 @@ async function runSelfTest() {
         });
         bot.combatTarget = null;
         return action.kind + ':' + action.target?.id;
-      })(),
-      want: 'attack:8'
-    },
-    {
-      name: 'synthetic pressure does not override engaged combat target',
-      got: (() => {
+      }, 'attack:8'),
+    checkCase('synthetic pressure does not override engaged combat target',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now(), lastInRangeAt: Date.now(), reason: 'combat-attack' };
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [
             { user_id: 7, name: 'old', x: 10000, y: 0, current_join_mode: 'Active', hp: 100, death_reward_preview: 20 },
             { user_id: 8, name: 'firing', x: 9000, y: 0, current_join_mode: 'Active', hp: 100, firing: true, death_reward_preview: 20 }
@@ -42955,59 +39029,41 @@ async function runSelfTest() {
         });
         bot.combatTarget = null;
         return action.kind + ':' + action.target?.id;
-      })(),
-      want: 'attack:7'
-    },
-    {
-      name: 'full hp active outside combat range no longer forces flee',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, 'attack:7'),
+    checkCase('full hp active outside combat range no longer forces flee',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 16000, y: 0, current_join_mode: 'Active', vx: -50, death_reward_preview: 7 }]
-      }).kind,
-      want: 'wait'
-    },
-    {
-      name: 'full hp active caution waits instead of fleeing when no coin exists',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'wait'),
+    checkCase('full hp active caution waits instead of fleeing when no coin exists',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 24000, y: 0, current_join_mode: 'Active', vx: -50, death_reward_preview: 7 }]
-      }).kind,
-      want: 'wait'
-    },
-    {
-      name: 'moving active beyond narrowed caution waits when no coin exists',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'wait'),
+    checkCase('moving active beyond narrowed caution waits when no coin exists',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 30000, y: 0, current_join_mode: 'Active', vx: -50, death_reward_preview: 7 }]
-      }).kind,
-      want: 'wait'
-    },
-    {
-      name: 'non-full active outside attack range does not enter combat',
-      got: (() => {
+      }).kind, 'wait'),
+    checkCase('non-full active outside attack range does not enter combat',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
           local: [{ user_id: 4, x: 16000, y: 0, current_join_mode: 'Active', vx: -50, death_reward_preview: 7 }]
         });
         return action.kind + ':' + Boolean(action.combat) + ':' + (action.target?.id || '');
-      })(),
-      want: 'recover:false:'
-    },
-    {
-      name: 'out-of-range incoming bullet dodges without shooting',
-      got: (() => {
+      }, 'recover:false:'),
+    checkCase('out-of-range incoming bullet dodges without shooting',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
           local: [{ user_id: 4, x: 15100, y: 0, current_join_mode: 'Active', hp: 100, vx: 0, death_reward_preview: 1 }],
           bullets: [{ owner_id: 4, x: 12000, y: 0, vx: -500, vy: 0 }]
         });
         return action.kind + ':' + action.reason + ':' + Boolean(action.combat) + ':' + Boolean(action.shoot) + ':' + Boolean(action.combatDodgeOnly) + ':' + action.combatState?.dodgeOnly?.dodgeRange;
-      })(),
-      want: 'attack:combat-out-of-range-dodge:true:false:true:15500'
-    },
-    {
-      name: 'engaged out-of-range combat target waits instead of chasing',
-      got: (() => {
+      }, 'attack:combat-out-of-range-dodge:true:false:true:15500'),
+    checkCase('engaged out-of-range combat target waits instead of chasing',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 1000, lastInRangeAt: Date.now() - 1000, distance: 14000, hp: 100 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -43017,12 +39073,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.combatRetreatIgnore.clear();
         return action.kind + ':' + action.reason + ':' + Boolean(action.combat) + ':' + Boolean(action.shoot) + ':' + action.dx + ':' + action.dy + ':' + ignored;
-      })(),
-      want: 'wait:combat-out-of-range-hold:true:false:0:0:false'
-    },
-    {
-      name: 'engaged slight out-of-range bullet pressure dodges without shooting',
-      got: (() => {
+      }, 'wait:combat-out-of-range-hold:true:false:0:0:false'),
+    checkCase('engaged slight out-of-range bullet pressure dodges without shooting',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 4000, lastDamageAt: Date.now() - 18000, lastInRangeAt: Date.now() - 2200, distance: 14500, hp: 72, intent: 'engaged' };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 91, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -43032,12 +39085,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.combatRetreatIgnore.clear();
         return action.kind + ':' + action.reason + ':' + Boolean(action.combat) + ':' + Boolean(action.shoot) + ':' + Boolean(action.combatDodgeOnly) + ':' + action.dx + ':' + action.dy + ':' + Boolean(action.combatState?.safeCloseOverride);
-      })(),
-      want: 'attack:combat-out-of-range-dodge:true:false:true:0:1:false'
-    },
-    {
-      name: 'target-owned recoverable out-of-range pressure dodges with safe close bias',
-      got: (() => {
+      }, 'attack:combat-out-of-range-dodge:true:false:true:0:1:false'),
+    checkCase('target-owned recoverable out-of-range pressure dodges with safe close bias',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 4000, lastDamageAt: Date.now() - 18000, lastInRangeAt: Date.now() - 2200, distance: 14500, hp: 91, intent: 'engaged' };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 73, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -43056,12 +39106,9 @@ async function runSelfTest() {
           action.combatState?.dodgeOnly?.buffer,
           Boolean(action.combatState?.safeCloseOverride)
         ].join(':');
-      })(),
-      want: 'attack:combat-out-of-range-dodge:false:true:1:1:1000:true'
-    },
-    {
-      name: 'losing out-of-range pressure keeps pure dodge without safe close bias',
-      got: (() => {
+      }, 'attack:combat-out-of-range-dodge:false:true:1:1:1000:true'),
+    checkCase('losing out-of-range pressure keeps pure dodge without safe close bias',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 4000, lastDamageAt: Date.now() - 18000, lastInRangeAt: Date.now() - 2200, distance: 14500, hp: 100, intent: 'engaged' };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 70, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -43080,12 +39127,9 @@ async function runSelfTest() {
           action.combatState?.dodgeOnly?.buffer,
           Boolean(action.combatState?.safeCloseOverride)
         ].join(':');
-      })(),
-      want: 'attack:combat-out-of-range-dodge:false:true:0:1:1000:false'
-    },
-    {
-      name: 'non-pressure out-of-range reengage keeps base hp gap guard',
-      got: (() => {
+      }, 'attack:combat-out-of-range-dodge:false:true:0:1:1000:false'),
+    checkCase('non-pressure out-of-range reengage keeps base hp gap guard',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 4000, lastDamageAt: Date.now() - 18000, lastInRangeAt: Date.now() - 2200, distance: 14500, hp: 91, intent: 'engaged' };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 73, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -43095,12 +39139,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.combatRetreatIgnore.clear();
         return action.kind + ':' + action.reason + ':' + action.dx + ':' + action.dy;
-      })(),
-      want: 'wait:combat-out-of-range-hold:0:0'
-    },
-    {
-      name: 'retreating slight out-of-range target still holds without pressure',
-      got: (() => {
+      }, 'wait:combat-out-of-range-hold:0:0'),
+    checkCase('retreating slight out-of-range target still holds without pressure',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 1000, lastInRangeAt: Date.now() - 1000, distance: 14500, hp: 90, intent: 'engaged' };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -43109,12 +39150,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.combatRetreatIgnore.clear();
         return action.kind + ':' + action.reason + ':' + action.dx + ':' + action.dy;
-      })(),
-      want: 'wait:combat-out-of-range-hold:0:0'
-    },
-    {
-      name: 'low hp out-of-range finish target reengages without shooting',
-      got: (() => {
+      }, 'wait:combat-out-of-range-hold:0:0'),
+    checkCase('low hp out-of-range finish target reengages without shooting',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 7000, lastDamageAt: Date.now() - 5000, lastInRangeAt: Date.now() - 1000, distance: 14000, hp: 49 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 55, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -43123,12 +39161,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.combatRetreatIgnore.clear();
         return action.kind + ':' + action.reason + ':' + Boolean(action.combat) + ':' + Boolean(action.shoot) + ':' + action.dx + ':' + action.dy + ':' + action.combatState?.outOfRangeFinishPressure?.reason + ':' + action.combatState?.retreatingTarget?.reason;
-      })(),
-      want: 'attack:combat-finish-reengage:true:false:1:0:out-of-range-low-hp-finish:target-out-of-attack-range'
-    },
-    {
-      name: 'engaged beyond disengage range exits combat state',
-      got: (() => {
+      }, 'attack:combat-finish-reengage:true:false:1:0:out-of-range-low-hp-finish:target-out-of-attack-range'),
+    checkCase('engaged beyond disengage range exits combat state',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 1000, lastInRangeAt: Date.now() - 1000, distance: 16000, hp: 100 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -43138,40 +39173,31 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.combatRetreatIgnore.clear();
         return action.kind + ':' + action.reason + ':' + Boolean(action.combat) + ':' + action.combatDisengage?.reason + ':' + hasCombatTarget;
-      })(),
-      want: 'wait:combat-disengage-range:false:target-beyond-disengage-range:false'
-    },
-    {
-      name: 'retreating edge combat target suppresses fire',
-      got: (() => {
+      }, 'wait:combat-disengage-range:false:target-beyond-disengage-range:false'),
+    checkCase('retreating edge combat target suppresses fire',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 1000, lastInRangeAt: Date.now() - 1000, distance: 13000, hp: 100 };
         const action = chooseCombatAction(
-          { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          restedSelf({ max_hp: 100 }),
           { user_id: 7, x: 14000, y: 0, distance: 14000, current_join_mode: 'Active', hp: 100, vx: 50, recentlyMoved: true, motionObservedSpeed: 50, drop: 20 }
         );
         bot.combatTarget = null;
         bot.combatRetreatIgnore.clear();
         return action.kind + ':' + action.reason + ':' + Boolean(action.shoot) + ':' + action.combatState?.shooting?.reason;
-      })(),
-      want: 'attack:combat-target-retreating:false:target-retreating-edge'
-    },
-    {
-      name: 'low hp retreating edge target gets finish pressure',
-      got: (() => {
+      }, 'attack:combat-target-retreating:false:target-retreating-edge'),
+    checkCase('low hp retreating edge target gets finish pressure',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 1000, lastInRangeAt: Date.now() - 1000, distance: 13000, hp: 43 };
         const action = chooseCombatAction(
-          { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          restedSelf({ max_hp: 100 }),
           { user_id: 7, x: 14000, y: 0, distance: 14000, current_join_mode: 'Active', hp: 43, vx: 50, recentlyMoved: true, motionObservedSpeed: 50, drop: 80 }
         );
         bot.combatTarget = null;
         bot.combatRetreatIgnore.clear();
         return action.kind + ':' + action.reason + ':' + Boolean(action.shoot) + ':' + action.shootEveryMs + ':' + action.dx + ':' + action.dy + ':' + action.combatState?.pressureClose?.reason + ':' + action.combatState?.shooting?.reason;
-      })(),
-      want: 'attack:combat-finish-pressure:true:520:1:0:low-hp-retreating-target:finish-pressure'
-    },
-    {
-      name: 'retreat ignored target is not reselected without incoming bullet',
-      got: (() => {
+      }, 'attack:combat-finish-pressure:true:520:1:0:low-hp-retreating-target:finish-pressure'),
+    checkCase('retreat ignored target is not reselected without incoming bullet',
+      () => {
         const self = { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100 };
         rememberCombatRetreatIgnore({ user_id: 7 });
         const target = pickCombatTarget(self, [
@@ -43179,13 +39205,10 @@ async function runSelfTest() {
         ], [], { mode: 'defensive' });
         bot.combatRetreatIgnore.clear();
         return target;
-      })(),
-      want: null
-    },
-    {
-      name: 'incoming bullet can reengage retreat ignored target',
-      got: (() => {
-        const self = { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 };
+      }, null),
+    checkCase('incoming bullet can reengage retreat ignored target',
+      () => {
+        const self = restedSelf({ max_hp: 100 });
         rememberCombatRetreatIgnore({ user_id: 7 });
         const action = choose({
           self,
@@ -43194,80 +39217,56 @@ async function runSelfTest() {
         });
         bot.combatRetreatIgnore.clear();
         return action.kind + ':' + action.target?.id;
-      })(),
-      want: 'attack:7'
-    },
-    {
-      name: 'non-full invulnerable active still flees',
-      got: choose({
+      }, 'attack:7'),
+    checkCase('non-full invulnerable active still flees',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
         local: [{ user_id: 4, x: 16000, y: 0, current_join_mode: 'Active', vx: -50, invulnerable_remaining_ticks: 5 }]
-      }).kind,
-      want: 'flee'
-    },
-    {
-      name: 'full hp nearby invulnerable target still flees',
-      got: (() => {
+      }).kind, 'flee'),
+    checkCase('full hp nearby invulnerable target still flees',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [{ user_id: 4, x: 20000, y: 0, current_join_mode: 'Passive', invulnerable_remaining_ticks: 5 }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'flee:avoid-invulnerable-target'
-    },
-    {
-      name: 'non-combat damaged state recovers in safe area',
-      got: choose({
+      }, 'flee:avoid-invulnerable-target'),
+    checkCase('non-combat damaged state recovers in safe area',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 }
-      }).kind,
-      want: 'recover'
-    },
-    {
-      name: 'post combat drop over one coin beats recovery wait',
-      got: choose({
+      }).kind, 'recover'),
+    checkCase('post combat drop over one coin beats recovery wait',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
         attacks: [{ id: 7, x: 0, y: 0, at: Date.now(), drop: 9 }],
         coins: [{ drop_id: 8, x: 100, y: 0, amount: 2 }]
-      }).reason,
-      want: 'post-attack-drop-coin'
-    },
-    {
-      name: 'post combat single coin does not beat recovery wait',
-      got: choose({
+      }).reason, 'post-attack-drop-coin'),
+    checkCase('post combat single coin does not beat recovery wait',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
         attacks: [{ id: 7, x: 0, y: 0, at: Date.now(), drop: 9 }],
         coins: [{ drop_id: 8, x: 1000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'recover'
-    },
-    {
-      name: 'high drop kill waits at last target position before coin refresh',
-      got: (() => {
+      }).kind, 'recover'),
+    checkCase('high drop kill waits at last target position before coin refresh',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
           attacks: [{ id: 7, x: 5000, y: 0, at: Date.now(), drop: 20, afk: true, action: 'attack' }],
           coins: [{ drop_id: 3, x: -10000, y: 0, amount: 10, native: true }]
         });
         return action.kind + ':' + action.reason + ':' + action.postAttackTarget.id + ':' + Boolean(action.target);
-      })(),
-      want: 'patrol:post-attack-drop-wait-position:7:false'
-    },
-    {
-      name: 'delayed high drop kill waits after target resolution',
-      got: (() => {
+      }, 'patrol:post-attack-drop-wait-position:7:false'),
+    checkCase('delayed high drop kill waits after target resolution',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
           attacks: [{ id: 7, x: 5000, y: 0, at: Date.now() - 1500, drop: 20, afk: true, action: 'attack' }],
           coins: [{ drop_id: 3, x: -10000, y: 0, amount: 10, native: true }]
         });
         return action.kind + ':' + action.reason + ':' + action.postAttackTarget.id + ':' + Boolean(action.target);
-      })(),
-      want: 'patrol:post-attack-drop-wait-position:7:false'
-    },
-    {
-      name: 'zero reward residual high drop target still triggers post kill wait',
-      got: (() => {
+      }, 'patrol:post-attack-drop-wait-position:7:false'),
+    checkCase('zero reward residual high drop target still triggers post kill wait',
+      () => {
         const action = choose({
           self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
           local: [{ user_id: 7, x: 5000, y: 0, current_join_mode: 'Passive', death_reward_preview: 0, hp: 0 }],
@@ -43275,68 +39274,47 @@ async function runSelfTest() {
           coins: [{ drop_id: 3, x: -10000, y: 0, amount: 10, native: true }]
         });
         return action.kind + ':' + action.reason + ':' + action.postAttackTarget.id + ':' + Boolean(action.target);
-      })(),
-      want: 'patrol:post-attack-drop-wait-position:7:false'
-    },
-    {
-      name: 'expired high drop post kill wait resumes normal profit',
-      got: (() => {
+      }, 'patrol:post-attack-drop-wait-position:7:false'),
+    checkCase('expired high drop post kill wait resumes normal profit',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           attacks: [{ id: 7, x: 5000, y: 0, at: Date.now() - 3000, postAttackDropResolvedAt: Date.now() - 1500, drop: 20, afk: true, action: 'attack' }],
           coins: [{ drop_id: 3, x: -10000, y: 0, amount: 10, native: true }]
         });
         return ['coin', 'seek-coin'].includes(action.kind) && action.reason !== 'post-attack-drop-wait-position';
-      })(),
-      want: true
-    },
-    {
-      name: 'alive high drop target does not trigger post kill wait',
-      got: choose({
+      }, true),
+    checkCase('alive high drop target does not trigger post kill wait',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
         local: [{ user_id: 7, x: 5000, y: 0, current_join_mode: 'Passive', death_reward_preview: 20 }],
         attacks: [{ id: 7, x: 5000, y: 0, at: Date.now(), drop: 20, afk: true, action: 'attack' }]
-      }).kind,
-      want: 'recover'
-    },
-    {
-      name: 'unshot high drop target disappearance does not trigger post kill wait',
-      got: choose({
+      }).kind, 'recover'),
+    checkCase('unshot high drop target disappearance does not trigger post kill wait',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
         attacks: [{ id: 7, x: 5000, y: 0, at: Date.now(), drop: 20, afk: true, action: 'seek-enemy' }]
-      }).kind,
-      want: 'recover'
-    },
-    {
-      name: 'high roi post combat drop at visible edge beats recovery wait',
-      got: choose({
+      }).kind, 'recover'),
+    checkCase('high roi post combat drop at visible edge beats recovery wait',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
         attacks: [{ id: 7, x: 50000, y: 0, at: Date.now(), drop: 9 }],
         coins: [{ drop_id: 8, x: 50000, y: 0, amount: 5, native: true }]
-      }).reason,
-      want: 'post-attack-drop-coin'
-    },
-    {
-      name: 'low roi far post combat drop waits for recovery',
-      got: choose({
+      }).reason, 'post-attack-drop-coin'),
+    checkCase('low roi far post combat drop waits for recovery',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
         attacks: [{ id: 7, x: 50000, y: 0, at: Date.now(), drop: 9 }],
         coins: [{ drop_id: 8, x: 50000, y: 0, amount: 4, native: true }]
-      }).kind,
-      want: 'recover'
-    },
-    {
-      name: 'full hp post combat single coin is collected',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'recover'),
+    checkCase('full hp post combat single coin is collected',
+      () => choose({
+        self: restedSelf({ max_hp: 100 }),
         attacks: [{ id: 7, x: 0, y: 0, at: Date.now(), drop: 1 }],
         coins: [{ drop_id: 8, x: 1000, y: 0, amount: 1 }]
-      }).reason,
-      want: 'post-attack-drop-coin'
-    },
-    {
-      name: 'low long stamina skips far post combat drop',
-      got: choose({
+      }).reason, 'post-attack-drop-coin'),
+    checkCase('low long stamina skips far post combat drop',
+      () => choose({
         self: {
           user_id: 1,
           x: 0,
@@ -43349,23 +39327,17 @@ async function runSelfTest() {
         },
         attacks: [{ id: 7, x: 20000, y: 0, at: Date.now(), drop: 100 }],
         coins: [{ drop_id: 8, x: 20000, y: 0, amount: 100 }]
-      }).kind,
-      want: 'leave'
-    },
-    {
-      name: 'combat incoming fire uses tangent dodge',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'leave'),
+    checkCase('combat incoming fire uses tangent dodge',
+      () => choose({
+        self: restedSelf({ max_hp: 100 }),
         local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', hp: 100 }],
         bullets: [{ owner_id: 7, x: 9000, y: 0, vx: -100, vy: 0 }]
-      }).reason,
-      want: 'combat-tangent-dodge'
-    },
-    {
-      name: 'combat real bullets use 8-direction threat field',
-      got: (() => {
+      }).reason, 'combat-tangent-dodge'),
+    checkCase('combat real bullets use 8-direction threat field',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', hp: 100 }],
           bullets: [
             { owner_id: 7, x: 9000, y: 0, vx: -100, vy: 0 },
@@ -43375,12 +39347,9 @@ async function runSelfTest() {
         const field = action.combatState.threatField;
         const integerMove = [-1, 0, 1].includes(action.dx) && [-1, 0, 1].includes(action.dy);
         return Boolean(field) + ':' + integerMove + ':' + field.directHitCount + ':' + action.combatState.incomingBullet.threatCount;
-      })(),
-      want: 'true:true:0:2'
-    },
-    {
-      name: 'combat threat field improves fixed diagonal safety distance',
-      got: (() => {
+      }, 'true:true:0:2'),
+    checkCase('combat threat field improves fixed diagonal safety distance',
+      () => {
         const self = { user_id: 1, x: 0, y: 0 };
         const bullets = [
           { owner_id: 7, x: 9000, y: 0, vx: -100, vy: 0 },
@@ -43390,20 +39359,14 @@ async function runSelfTest() {
         const fixed = combatThreatFieldCandidateForTest(self, threat.threats, 1, 1);
         const field = combatBulletThreatFieldForTest(self, threat.threats, { preferred: { dx: 1, dy: 1 } });
         return (field.minCpaDistance > fixed.minCpaDistance) + ':' + field.dx + ',' + field.dy;
-      })(),
-      want: 'true:-1,-1'
-    },
-    {
-      name: 'combat firing target without visible bullet uses tangent dodge',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, 'true:-1,-1'),
+    checkCase('combat firing target without visible bullet uses tangent dodge',
+      () => choose({
+        self: restedSelf({ max_hp: 100 }),
         local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', hp: 100, firing: true, death_reward_preview: 20 }]
-      }).reason,
-      want: 'combat-tangent-dodge'
-    },
-	    {
-	      name: 'combat precise incoming lane overrides stale strafe lock',
-	      got: (() => {
+      }).reason, 'combat-tangent-dodge'),
+    checkCase('combat precise incoming lane overrides stale strafe lock',
+      () => {
 	        const picked = selectCombatStrafeSign(
           { key: 'owner:7', sign: -1, until: 2000 },
           'owner:7',
@@ -43411,12 +39374,9 @@ async function runSelfTest() {
           1000
         );
         return picked.sign + ':' + picked.locked + ':' + picked.lockOverridden;
-	      })(),
-	      want: '1:false:true'
-	    },
-    {
-      name: 'combat pressure close biases diagonal strafe toward target',
-      got: (() => {
+	      }, '1:false:true'),
+    checkCase('combat pressure close biases diagonal strafe toward target',
+      () => {
         const normal = combatStrafeVectorForTest(
           { x: 0, y: 0 },
           { x: 10000, y: 6000 },
@@ -43432,40 +39392,28 @@ async function runSelfTest() {
           { preferClosing: true }
         );
         return normal.dx + ',' + normal.dy + ':' + closing.dx + ',' + closing.dy + ':' + closing.closingBiased;
-      })(),
-      want: '-1,-1:1,-1:true'
-    },
-	    {
-	      name: 'combat moving target uses intercept aim',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, '-1,-1:1,-1:true'),
+    checkCase('combat moving target uses intercept aim',
+      () => choose({
+        self: restedSelf({ max_hp: 100 }),
         local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', hp: 100, vx: 30, death_reward_preview: 7 }]
-      }).aimMode,
-      want: 'intercept'
-    },
-    {
-      name: 'combat moving target jitter expands at close range',
-      got: (() => {
+      }).aimMode, 'intercept'),
+    checkCase('combat moving target jitter expands at close range',
+      () => {
         const near = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [{ user_id: 7, x: 3000, y: 0, current_join_mode: 'Passive', hp: 100, vx: 30, death_reward_preview: 7 }]
         }).aimJitterLimit;
         const far = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf({ max_hp: 100 }),
           local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', hp: 100, vx: 30, death_reward_preview: 7 }]
         }).aimJitterLimit;
         return near > far;
-      })(),
-      want: true
-    },
-    {
-      name: 'combat far target jitter covers measured dodge window',
-      got: combatAimJitterLimit(14500) >= 0.1,
-      want: true
-    },
-    {
-      name: 'combat intercept solution leads lateral target with render compensation',
-      got: (() => {
+      }, true),
+    checkCase('combat far target jitter covers measured dodge window',
+      () => combatAimJitterLimit(14500) >= 0.1, true),
+    checkCase('combat intercept solution leads lateral target with render compensation',
+      () => {
         const solution = combatInterceptSolution(
           { x: 0, y: 0 },
           { x: 10000, y: 0, vx: 0, vy: 50 },
@@ -43477,31 +39425,19 @@ async function runSelfTest() {
           && solution.flightTicks > 20
           && solution.flightTicks < 23
           && solution.renderDelayTicks === 2);
-      })(),
-      want: true
-    },
-    {
-      name: 'combat close target jitter stays in logged effective range',
-      got: combatAimJitterLimit(2500) <= cfg.combatAimJitterMaxRadians,
-      want: true
-    },
-    {
-      name: 'combat low target motion shrinks jitter window',
-      got: combatAimJitterLimit(10000, 0.15) < combatAimJitterLimit(10000, 1),
-      want: true
-    },
-    {
-      name: 'combat long no-damage aim widening stays capped',
-      got: (() => {
+      }, true),
+    checkCase('combat close target jitter stays in logged effective range',
+      () => combatAimJitterLimit(2500) <= cfg.combatAimJitterMaxRadians, true),
+    checkCase('combat low target motion shrinks jitter window',
+      () => combatAimJitterLimit(10000, 0.15) < combatAimJitterLimit(10000, 1), true),
+    checkCase('combat long no-damage aim widening stays capped',
+      () => {
         const baseLimit = combatAimJitterLimit(10000, 1);
         const widened = combatAimNoDamageJitterLimit(baseLimit, combatAimNoDamageLevel(9000));
         return widened <= cfg.combatAimNoDamageMaxRadians + 0.000001;
-      })(),
-      want: true
-    },
-    {
-      name: 'combat stationary long no-damage target steadies aim',
-      got: (() => {
+      }, true),
+    checkCase('combat stationary long no-damage target steadies aim',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 12000, lastDamageAt: Date.now() - 12000, hp: 100 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 88, max_hp: 100, stamina_5s_remaining_milli: 3200 },
@@ -43509,12 +39445,9 @@ async function runSelfTest() {
         );
         bot.combatTarget = null;
         return action.aimMode + ':' + action.aimJitterLimit + ':' + Boolean(action.combatState?.shooting?.steadyAimFireWindow) + ':' + action.reason + ':' + Boolean(action.shoot);
-      })(),
-      want: 'steady:0:true:combat-burst-fire:true'
-    },
-    {
-      name: 'combat moving long no-damage target keeps intercept aim',
-      got: (() => {
+      }, 'steady:0:true:combat-burst-fire:true'),
+    checkCase('combat moving long no-damage target keeps intercept aim',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 12000, lastDamageAt: Date.now() - 12000, hp: 100 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 88, max_hp: 100, stamina_5s_remaining_milli: 3200 },
@@ -43522,12 +39455,9 @@ async function runSelfTest() {
         );
         bot.combatTarget = null;
         return action.aimMode;
-      })(),
-      want: 'intercept'
-    },
-    {
-      name: 'combat coordinate divergence immediately uses live precision aim',
-      got: (() => {
+      }, 'intercept'),
+    checkCase('combat coordinate divergence immediately uses live precision aim',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t, lastDamageAt: t, hp: 100 };
         bot.testNativeEntities = [{ user_id: 7, name: 'target', x: 5000, y: 0, hp: 100, current_join_mode: 'Active', vx: 50, motionObservedSpeed: 50, recentlyMoved: true }];
@@ -43538,12 +39468,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.testNativeEntities = null;
         return action.aimMode + ':' + action.aimTarget?.strategyReason + ':' + action.aimTarget?.x + ':' + action.aimTarget?.y + ':' + Boolean(action.aimTarget?.live) + ':' + action.aimTarget?.sourceDivergenceCm;
-      })(),
-      want: 'live-precision:coordinate-divergence:5000:0:true:11180'
-    },
-    {
-      name: 'combat radial live target uses precision aim without waiting',
-      got: (() => {
+      }, 'live-precision:coordinate-divergence:5000:0:true:11180'),
+    checkCase('combat radial live target uses precision aim without waiting',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t, lastDamageAt: t, hp: 100 };
         bot.testNativeEntities = [{ user_id: 7, name: 'target', x: 10000, y: 0, hp: 100, current_join_mode: 'Active', vx: -50, motionObservedSpeed: 50, recentlyMoved: true }];
@@ -43554,12 +39481,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.testNativeEntities = null;
         return action.aimMode + ':' + action.aimTarget?.strategyReason + ':' + action.aimTarget?.radialPrecision;
-      })(),
-      want: 'live-precision:radial-motion:true'
-    },
-    {
-      name: 'combat server-stall ignores snapshot coordinates',
-      got: (() => {
+      }, 'live-precision:radial-motion:true'),
+    checkCase('combat server-stall ignores snapshot coordinates',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t - 7000, lastDamageAt: t - 7000, hp: 100 };
         bot.serverPositionStall = { stalled: true, reason: 'server-position-stalled', movingMs: 7000, gap: 4200 };
@@ -43574,12 +39498,9 @@ async function runSelfTest() {
         bot.testNativeEntities = null;
         bot.testSnapshotEntities = null;
         return action.aimMode + ':' + action.aimTarget?.strategy + ':' + action.aimTarget?.strategyReason + ':' + action.aimTarget?.x + ':' + Boolean(action.aimTarget?.liveIntercept);
-      })(),
-      want: 'live-precision:live-precision:server-stall-live:10000:false'
-    },
-    {
-      name: 'combat real bullet pressure ignores snapshot coordinates',
-      got: (() => {
+      }, 'live-precision:live-precision:server-stall-live:10000:false'),
+    checkCase('combat real bullet pressure ignores snapshot coordinates',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t, lastDamageAt: t, hp: 100 };
         bot.testNativeEntities = [{ user_id: 7, name: 'target', x: 10000, y: 0, hp: 100, current_join_mode: 'Active', vx: 50, motionObservedSpeed: 50, recentlyMoved: true }];
@@ -43593,12 +39514,9 @@ async function runSelfTest() {
         bot.testNativeEntities = null;
         bot.testSnapshotEntities = null;
         return action.aimMode + ':' + action.aimTarget?.strategy + ':' + action.aimTarget?.strategyReason + ':' + action.aimTarget?.x + ':' + Boolean(action.aimTarget?.liveIntercept) + ':' + Boolean(action.aimTarget?.realBulletPrecision);
-      })(),
-      want: 'live-precision:live-precision:real-bullet-pressure:10000:false:true'
-    },
-    {
-      name: 'combat server-stall lateral live target keeps intercept',
-      got: (() => {
+      }, 'live-precision:live-precision:real-bullet-pressure:10000:false:true'),
+    checkCase('combat server-stall lateral live target keeps intercept',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t - 7000, lastDamageAt: t - 7000, hp: 100 };
         bot.serverPositionStall = { stalled: true, reason: 'server-position-stalled', movingMs: 7000, gap: 4200 };
@@ -43611,12 +39529,9 @@ async function runSelfTest() {
         bot.serverPositionStall = null;
         bot.testNativeEntities = null;
         return action.aimMode + ':' + action.aimTarget?.strategy + ':' + action.aimTarget?.strategyReason + ':' + Boolean(action.aimTarget?.liveIntercept);
-      })(),
-      want: 'intercept:live-intercept:server-stall-live-intercept:true'
-    },
-    {
-      name: 'combat real bullet pressure lateral live target keeps intercept',
-      got: (() => {
+      }, 'intercept:live-intercept:server-stall-live-intercept:true'),
+    checkCase('combat real bullet pressure lateral live target keeps intercept',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t, lastDamageAt: t, hp: 100 };
         bot.testNativeEntities = [{ user_id: 7, name: 'target', x: 10000, y: 0, hp: 100, current_join_mode: 'Active', vx: 0, vy: 50, motionObservedSpeed: 50, recentlyMoved: true }];
@@ -43628,12 +39543,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.testNativeEntities = null;
         return action.aimMode + ':' + action.aimTarget?.strategy + ':' + action.aimTarget?.strategyReason + ':' + Boolean(action.aimTarget?.liveIntercept) + ':' + Boolean(action.aimTarget?.realBulletPrecision);
-      })(),
-      want: 'intercept:live-intercept:real-bullet-pressure-intercept:true:true'
-    },
-    {
-      name: 'combat real bullet pressure radial target still uses live precision',
-      got: (() => {
+      }, 'intercept:live-intercept:real-bullet-pressure-intercept:true:true'),
+    checkCase('combat real bullet pressure radial target still uses live precision',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t, lastDamageAt: t, hp: 100 };
         bot.testNativeEntities = [{ user_id: 7, name: 'target', x: 10000, y: 0, hp: 100, current_join_mode: 'Active', vx: -50, vy: 0, motionObservedSpeed: 50, recentlyMoved: true }];
@@ -43645,36 +39557,30 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.testNativeEntities = null;
         return action.aimMode + ':' + action.aimTarget?.strategy + ':' + action.aimTarget?.strategyReason + ':' + Boolean(action.aimTarget?.liveIntercept) + ':' + Boolean(action.aimTarget?.radialPrecision);
-      })(),
-      want: 'live-precision:live-precision:real-bullet-pressure:false:true'
-    },
-    {
-      name: 'combat out-of-range snapshot does not suppress fire',
-      got: (() => {
+      }, 'live-precision:live-precision:real-bullet-pressure:false:true'),
+    checkCase('combat out-of-range snapshot does not suppress fire',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t - 7000, firstSeenAt: t - 7000, lastDamageAt: t, hp: 100 };
         bot.testNativeEntities = [{ user_id: 7, name: 'target', x: 10000, y: 0, hp: 100, current_join_mode: 'Active', vx: 50, motionObservedSpeed: 50, recentlyMoved: true }];
         bot.testSnapshotEntities = [{ user_id: 7, name: 'target', x: 20000, y: 0, hp: 100, current_join_mode: 'Active', vx: 0, vy: 0 }];
         const action = chooseCombatAction(
-          { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          restedSelf({ max_hp: 100 }),
           { user_id: 7, name: 'target', x: 10000, y: 0, distance: 10000, current_join_mode: 'Active', hp: 100, vx: 50, motionObservedSpeed: 50, recentlyMoved: true, drop: 20 }
         );
         bot.combatTarget = null;
         bot.testNativeEntities = null;
         bot.testSnapshotEntities = null;
         return action.aimTarget?.x + ':' + action.combatState?.shooting?.reason + ':' + Boolean(action.shoot) + ':' + Boolean(action.aimTarget?.snapshot);
-      })(),
-      want: '10000:normal:true:false'
-    },
-    {
-      name: 'combat close target ignores far snapshot outlier',
-      got: (() => {
+      }, '10000:normal:true:false'),
+    checkCase('combat close target ignores far snapshot outlier',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t, lastDamageAt: t, hp: 100 };
         bot.testNativeEntities = [{ user_id: 7, name: 'target', x: 5000, y: 0, hp: 100, current_join_mode: 'Active', vx: 50, motionObservedSpeed: 50, recentlyMoved: true }];
         bot.testSnapshotEntities = [{ user_id: 7, name: 'target', x: 45000, y: 0, hp: 100, current_join_mode: 'Active', vx: 0, vy: 0 }];
         const action = chooseCombatAction(
-          { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          restedSelf({ max_hp: 100 }),
           { user_id: 7, name: 'target', x: 5000, y: 0, distance: 5000, current_join_mode: 'Active', hp: 100, vx: 50, motionObservedSpeed: 50, recentlyMoved: true, drop: 20 },
           [{ ownerId: 7 }]
         );
@@ -43682,12 +39588,9 @@ async function runSelfTest() {
         bot.testNativeEntities = null;
         bot.testSnapshotEntities = null;
         return action.aimMode + ':' + action.aimTarget?.x + ':' + Boolean(action.shoot) + ':' + Boolean(action.aimTarget?.snapshot);
-      })(),
-      want: 'live-precision:5000:true:false'
-    },
-    {
-      name: 'combat damaged native target ignores stale snapshot hp',
-      got: (() => {
+      }, 'live-precision:5000:true:false'),
+    checkCase('combat damaged native target ignores stale snapshot hp',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t - 12000, lastDamageAt: t - 12000, hp: 97 };
         bot.testNativeEntities = [{ user_id: 7, name: 'target', x: 10000, y: 0, hp: 97, max_hp: 100, current_join_mode: 'Active', vx: 50, motionObservedSpeed: 50, recentlyMoved: true }];
@@ -43701,56 +39604,41 @@ async function runSelfTest() {
         bot.testNativeEntities = null;
         bot.testSnapshotEntities = null;
         return action.aimMode + ':' + action.aimTarget?.x + ':' + action.aimTarget?.live + ':' + action.target?.hp + ':' + Boolean(action.aimTarget?.authority);
-      })(),
-      want: 'live-precision:10000:true:97:false'
-    },
-    {
-      name: 'combat very close target backs away while shooting',
-      got: (() => {
+      }, 'live-precision:10000:true:97:false'),
+    checkCase('combat very close target backs away while shooting',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100 },
           { user_id: 7, x: 3000, y: 0, distance: 3000, current_join_mode: 'Passive', hp: 100, vx: 30, drop: 20 }
         );
         return action.reason + ':' + action.dx + ':' + action.dy + ':' + Boolean(action.shoot);
-      })(),
-      want: 'combat-spacing:-1:0:true'
-    },
-    {
-      name: 'combat emergency close spacing overrides incoming bullet strafe',
-      got: (() => {
+      }, 'combat-spacing:-1:0:true'),
+    checkCase('combat emergency close spacing overrides incoming bullet strafe',
+      () => {
         const action = chooseCombatAction(
-          { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
+          restedSelf({ max_hp: 100 }),
           { user_id: 7, x: 2500, y: 0, distance: 2500, current_join_mode: 'Active', hp: 100, firing: true, drop: 20 }
         );
         return action.reason + ':' + action.dx + ':' + action.dy + ':' + action.combatState?.spacing?.reason + ':' + Boolean(action.combatState?.spacing?.overrideBullet);
-      })(),
-      want: 'combat-spacing-dodge:-1:0:too-close:true'
-    },
-    {
-      name: 'combat low hp close risk exits before losing hp disadvantage',
-      got: (() => {
+      }, 'combat-spacing-dodge:-1:0:too-close:true'),
+    checkCase('combat low hp close risk exits before losing hp disadvantage',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 49, max_hp: 100, stamina_5s_remaining_milli: 10000 },
           { user_id: 7, x: 1900, y: 0, distance: 1900, current_join_mode: 'Active', hp: 46, firing: true, drop: 20 }
         );
         return action.kind + ':' + action.reason + ':' + Boolean(action.combatState?.closeRisk) + ':' + action.combatState?.closeRisk?.distance;
-      })(),
-      want: 'leave:combat-low-hp-leave:true:1900'
-    },
-    {
-      name: 'combat mid range target does not back away',
-      got: (() => {
+      }, 'leave:combat-low-hp-leave:true:1900'),
+    checkCase('combat mid range target does not back away',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100 },
           { user_id: 7, x: 5000, y: 0, distance: 5000, current_join_mode: 'Passive', hp: 100, vx: 30, drop: 20 }
         );
         return action.reason + ':' + action.dx + ':' + action.dy + ':' + Boolean(action.shoot);
-      })(),
-      want: 'combat-attack:0:0:true'
-    },
-    {
-      name: 'combat long no-damage target is pressured closer',
-      got: (() => {
+      }, 'combat-attack:0:0:true'),
+    checkCase('combat long no-damage target is pressured closer',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 10000, lastDamageAt: Date.now() - 10000, hp: 100 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100 },
@@ -43758,12 +39646,9 @@ async function runSelfTest() {
         );
         bot.combatTarget = null;
         return action.reason + ':' + action.dx + ':' + action.dy + ':' + action.combatState?.pressureClose?.reason;
-      })(),
-      want: 'combat-pressure-close:1:0:long-no-damage'
-    },
-    {
-      name: 'combat far no-damage target is pressured into effective range',
-      got: (() => {
+      }, 'combat-pressure-close:1:0:long-no-damage'),
+    checkCase('combat far no-damage target is pressured into effective range',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 7000, lastDamageAt: Date.now() - 7000, hp: 88 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 2500 },
@@ -43771,12 +39656,9 @@ async function runSelfTest() {
         );
         bot.combatTarget = null;
         return action.reason + ':' + action.dx + ':' + action.dy + ':' + Boolean(action.shoot) + ':' + action.shootEveryMs + ':' + action.combatState?.pressureClose?.reason + ':' + action.combatState?.pressureClose?.closeRange + ':' + action.combatState?.shooting?.trend?.stance;
-      })(),
-      want: 'combat-stamina-conserve:1:0:false:700:far-no-damage:7500:far-no-damage-close'
-    },
-    {
-      name: 'combat far no-damage retreating edge does not pressure chase',
-      got: (() => {
+      }, 'combat-stamina-conserve:1:0:false:700:far-no-damage:7500:far-no-damage-close'),
+    checkCase('combat far no-damage retreating edge does not pressure chase',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 7000, lastDamageAt: Date.now() - 7000, lastInRangeAt: Date.now() - 7000, distance: 13000, hp: 88 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 90, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -43785,12 +39667,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.combatRetreatIgnore.clear();
         return action.reason + ':' + action.dx + ':' + action.dy + ':' + Boolean(action.combatState?.pressureClose) + ':' + action.combatState?.shooting?.reason + ':' + action.combatState?.retreatingTarget?.reason;
-      })(),
-      want: 'combat-target-retreating:0:0:false:target-retreating-edge:target-retreating-edge'
-    },
-    {
-      name: 'combat far no-damage retreating fighter pressure closes under real bullet',
-      got: (() => {
+      }, 'combat-target-retreating:0:0:false:target-retreating-edge:target-retreating-edge'),
+    checkCase('combat far no-damage retreating fighter pressure closes under real bullet',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 7000, lastDamageAt: Date.now() - 7000, lastInRangeAt: Date.now() - 7000, distance: 13000, hp: 76 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 82, max_hp: 100, stamina_5s_remaining_milli: 10000 },
@@ -43800,12 +39679,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.combatRetreatIgnore.clear();
         return action.dx + ':' + action.dy + ':' + Boolean(action.shoot) + ':' + action.combatState?.pressureClose?.reason + ':' + action.combatState?.pressureClose?.farNoDamageClose + ':' + (action.combatState?.shooting?.reason === 'target-retreating-edge') + ':' + action.combatState?.retreatingTarget?.reason;
-      })(),
-      want: '1:1:true:retreating-fighter-close:true:false:target-retreating-edge'
-    },
-    {
-      name: 'combat far no-damage pressure waits when hp gap is already bad',
-      got: (() => {
+      }, '1:1:true:retreating-fighter-close:true:false:target-retreating-edge'),
+    checkCase('combat far no-damage pressure waits when hp gap is already bad',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 7000, lastDamageAt: Date.now() - 7000, hp: 88 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 70, max_hp: 100 },
@@ -43813,56 +39689,41 @@ async function runSelfTest() {
         );
         bot.combatTarget = null;
         return action.reason + ':' + Boolean(action.combatState?.pressureClose);
-      })(),
-      want: 'combat-attack:false'
-    },
-    {
-      name: 'combat short stamina exhaustion stops movement and fire',
-      got: (() => {
+      }, 'combat-attack:false'),
+    checkCase('combat short stamina exhaustion stops movement and fire',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 500 },
           { user_id: 7, x: 10000, y: 0, distance: 10000, current_join_mode: 'Passive', hp: 100, firing: true, drop: 20 }
         );
         return action.reason + ':' + action.dx + ':' + action.dy + ':' + Boolean(action.shoot) + ':' + action.combatState?.movementSuppressed?.reason;
-      })(),
-      want: 'combat-stamina-hold:0:0:false:stamina-5s-exhausted'
-    },
-    {
-      name: 'combat preserves dodge stamina by pausing fire',
-      got: (() => {
+      }, 'combat-stamina-hold:0:0:false:stamina-5s-exhausted'),
+    checkCase('combat preserves dodge stamina by pausing fire',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 2500 },
           { user_id: 7, x: 10000, y: 0, distance: 10000, current_join_mode: 'Passive', hp: 100, firing: true, drop: 20 }
         );
         return action.reason + ':' + action.dx + ':' + action.dy + ':' + Boolean(action.shoot) + ':' + action.combatState?.shooting?.reason;
-      })(),
-      want: 'combat-stamina-conserve:1:1:false:reserve-for-dodge'
-    },
-    {
-      name: 'combat reserve band uses burst fire without force shooting',
-      got: (() => {
+      }, 'combat-stamina-conserve:1:1:false:reserve-for-dodge'),
+    checkCase('combat reserve band uses burst fire without force shooting',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 4500 },
           { user_id: 7, x: 10000, y: 0, distance: 10000, current_join_mode: 'Passive', hp: 100, drop: 20 }
         );
         return action.reason + ':' + Boolean(action.shoot) + ':' + Boolean(action.forceShoot) + ':' + action.shootEveryMs + ':' + action.combatState?.shooting?.reason;
-      })(),
-      want: 'combat-burst-fire:true:false:360:burst-fire'
-    },
-    {
-      name: 'combat high HP reserve band keeps burst pressure',
-      got: (() => {
+      }, 'combat-burst-fire:true:false:360:burst-fire'),
+    checkCase('combat high HP reserve band keeps burst pressure',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 3200 },
           { user_id: 7, x: 10000, y: 0, distance: 10000, current_join_mode: 'Passive', hp: 100, firing: true, drop: 20 }
         );
         return action.reason + ':' + action.dx + ':' + action.dy + ':' + Boolean(action.shoot) + ':' + action.combatState?.shooting?.reason + ':' + Boolean(action.combatState?.shooting?.highHpFireWindow);
-      })(),
-      want: 'combat-burst-fire:1:1:true:burst-fire:true'
-    },
-    {
-      name: 'combat opponent probe preserves opening dodge reserve',
-      got: (() => {
+      }, 'combat-burst-fire:1:1:true:burst-fire:true'),
+    checkCase('combat opponent probe preserves opening dodge reserve',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 4500 },
           { user_id: 7, x: 10000, y: 0, distance: 10000, current_join_mode: 'Active', hp: 100, vx: 35, drop: 20 }
@@ -43875,12 +39736,9 @@ async function runSelfTest() {
           action.combatState?.shooting?.opponentProbeFireWindow,
           action.combatState?.shooting?.trend?.stance
         ].join('|');
-      })(),
-      want: 'combat-stamina-conserve|false|reserve-for-dodge|5600|true|opponent-probe'
-    },
-    {
-      name: 'combat opponent probe point-fires while reserve is full',
-      got: (() => {
+      }, 'combat-stamina-conserve|false|reserve-for-dodge|5600|true|opponent-probe'),
+    checkCase('combat opponent probe point-fires while reserve is full',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 7000 },
           { user_id: 7, x: 10000, y: 0, distance: 10000, current_join_mode: 'Active', hp: 100, vx: 35, drop: 20 }
@@ -43892,12 +39750,9 @@ async function runSelfTest() {
           action.combatState?.shooting?.reason,
           action.combatState?.shooting?.opponentProbeFireWindow
         ].join('|');
-      })(),
-      want: 'combat-attack|true|520|opponent-probe|true'
-    },
-    {
-      name: 'combat opponent probe ends after target real bullet history',
-      got: (() => {
+      }, 'combat-attack|true|520|opponent-probe|true'),
+    checkCase('combat opponent probe ends after target real bullet history',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t - 3000, firstSeenAt: t - 3000, seenTargetRealBulletAt: t - 700, hp: 100 };
         const action = chooseCombatAction(
@@ -43912,68 +39767,50 @@ async function runSelfTest() {
           Boolean(action.combatState?.shooting?.opponentProbeFireWindow),
           action.combatState?.shooting?.trend?.stance
         ].join('|');
-      })(),
-      want: 'combat-burst-fire|true|burst-fire|false|high-hp-pressure'
-    },
-    {
-      name: 'combat low threat finish window keeps burst pressure without bullet risk',
-      got: (() => {
+      }, 'combat-burst-fire|true|burst-fire|false|high-hp-pressure'),
+    checkCase('combat low threat finish window keeps burst pressure without bullet risk',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 2800 },
           { user_id: 7, x: 8200, y: 0, distance: 8200, current_join_mode: 'Active', hp: 7, vx: 35, drop: 20 }
         );
         return action.reason + ':' + Boolean(action.shoot) + ':' + action.combatState?.shooting?.reason + ':' + Boolean(action.combatState?.shooting?.finishLowThreatFireWindow);
-      })(),
-      want: 'combat-burst-fire:true:burst-fire:true'
-    },
-    {
-      name: 'combat low threat finish window starts at low target HP',
-      got: (() => {
+      }, 'combat-burst-fire:true:burst-fire:true'),
+    checkCase('combat low threat finish window starts at low target HP',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 2800 },
           { user_id: 7, x: 8200, y: 0, distance: 8200, current_join_mode: 'Active', hp: 55, vx: 35, drop: 20 }
         );
         return action.reason + ':' + Boolean(action.shoot) + ':' + action.combatState?.shooting?.reason + ':' + Boolean(action.combatState?.shooting?.finishLowThreatFireWindow);
-      })(),
-      want: 'combat-burst-fire:true:burst-fire:true'
-    },
-    {
-      name: 'combat low threat finish window stays bounded above low HP',
-      got: (() => {
+      }, 'combat-burst-fire:true:burst-fire:true'),
+    checkCase('combat low threat finish window stays bounded above low HP',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 2800 },
           { user_id: 7, x: 8200, y: 0, distance: 8200, current_join_mode: 'Active', hp: 56, vx: 35, drop: 20 }
         );
         return action.reason + ':' + Boolean(action.shoot) + ':' + action.combatState?.shooting?.reason + ':' + Boolean(action.combatState?.shooting?.finishLowThreatFireWindow);
-      })(),
-      want: 'combat-stamina-conserve:false:reserve-for-dodge:false'
-    },
-    {
-      name: 'combat mid HP reserve band still preserves dodge stamina',
-      got: (() => {
+      }, 'combat-stamina-conserve:false:reserve-for-dodge:false'),
+    checkCase('combat mid HP reserve band still preserves dodge stamina',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 70, max_hp: 100, stamina_5s_remaining_milli: 3200 },
           { user_id: 7, x: 10000, y: 0, distance: 10000, current_join_mode: 'Passive', hp: 70, firing: true, drop: 20 }
         );
         return action.reason + ':' + action.dx + ':' + action.dy + ':' + Boolean(action.shoot) + ':' + action.combatState?.shooting?.reason + ':' + Boolean(action.combatState?.shooting?.highHpFireWindow);
-      })(),
-      want: 'combat-stamina-conserve:1:1:false:reserve-for-dodge:false'
-    },
-	    {
-	      name: 'combat close pressure fire window keeps mid hp shooting',
-	      got: (() => {
+      }, 'combat-stamina-conserve:1:1:false:reserve-for-dodge:false'),
+    checkCase('combat close pressure fire window keeps mid hp shooting',
+      () => {
 	        const action = chooseCombatAction(
 	          { user_id: 1, x: 0, y: 0, hp: 67, max_hp: 100, stamina_5s_remaining_milli: 3198 },
 	          { user_id: 7, x: 6300, y: 0, distance: 6300, current_join_mode: 'Active', hp: 61, vx: 50, drop: 20 },
 	          [{ id: 'target-shot', ownerId: 7, x: 5000, y: 0, vx: -500, vy: 0 }]
 	        );
         return action.reason + ':' + Boolean(action.shoot) + ':' + action.combatState?.shooting?.dodgeReserveMs + ':' + Boolean(action.combatState?.shooting?.closePressureFireWindow);
-	      })(),
-	      want: 'combat-burst-fire:true:2600:true'
-	    },
-	    {
-	      name: 'combat sustained target pressure exits losing no-damage fight',
-	      got: (() => {
+	      }, 'combat-burst-fire:true:2600:true'),
+    checkCase('combat sustained target pressure exits losing no-damage fight',
+      () => {
 	        const t = Date.now();
 	        const originalNow = Date.now;
 	        Date.now = () => t;
@@ -43990,12 +39827,9 @@ async function runSelfTest() {
 	          Date.now = originalNow;
 	          bot.combatTarget = null;
 	        }
-	      })(),
-	      want: 'combat-hp-disadvantage-leave:true:13000'
-	    },
-	    {
-	      name: 'combat long no-damage active duel resumes reserve-band fire',
-	      got: (() => {
+	      }, 'combat-hp-disadvantage-leave:true:13000'),
+    checkCase('combat long no-damage active duel resumes reserve-band fire',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 32000, lastDamageAt: Date.now() - 32000, hp: 82 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 85, max_hp: 100, stamina_5s_remaining_milli: 3139 },
@@ -44003,23 +39837,17 @@ async function runSelfTest() {
         );
         bot.combatTarget = null;
         return action.reason + ':' + Boolean(action.shoot) + ':' + action.combatState?.shooting?.dodgeReserveMs + ':' + Boolean(action.combatState?.shooting?.noDamageDuelFireWindow);
-      })(),
-      want: 'combat-burst-fire:true:3000:true'
-    },
-    {
-      name: 'combat trend classifies long no-damage duel stance',
-      got: (() => {
+      }, 'combat-burst-fire:true:3000:true'),
+    checkCase('combat trend classifies long no-damage duel stance',
+      () => {
         const trend = combatTrendState(
           { user_id: 1, hp: 85 },
           { targetHp: 82, targetDistance: 12275, targetActive: true, targetMoving: true, noDamageMs: 32000, opponentProbeEngagedMs: 32000 }
         );
         return trend.stance + ':' + Boolean(trend.noDamageDuelFireWindow) + ':' + trend.hpGap;
-      })(),
-      want: 'no-damage-duel:true:-3'
-    },
-    {
-      name: 'combat long no-damage fire window keeps low hp conservative',
-      got: (() => {
+      }, 'no-damage-duel:true:-3'),
+    checkCase('combat long no-damage fire window keeps low hp conservative',
+      () => {
         bot.combatTarget = { id: 7, at: Date.now() - 32000, lastDamageAt: Date.now() - 32000, hp: 70 };
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 70, max_hp: 100, stamina_5s_remaining_milli: 3139 },
@@ -44027,12 +39855,9 @@ async function runSelfTest() {
         );
         bot.combatTarget = null;
         return action.reason + ':' + Boolean(action.shoot) + ':' + Boolean(action.combatState?.shooting?.noDamageDuelFireWindow);
-      })(),
-      want: 'combat-stamina-conserve:false:false'
-    },
-    {
-      name: 'combat low confidence distant mover throttles fire cadence',
-      got: (() => {
+      }, 'combat-stamina-conserve:false:false'),
+    checkCase('combat low confidence distant mover throttles fire cadence',
+      () => {
         const t = Date.now();
         bot.combatTarget = {
           id: 7,
@@ -44051,12 +39876,9 @@ async function runSelfTest() {
         );
         bot.combatTarget = null;
         return action.reason + ':' + action.combatState?.shooting?.reason + ':' + action.shootEveryMs + ':' + Boolean(action.aimTarget?.opponentProfile?.strafePattern);
-      })(),
-      want: 'combat-burst-fire:low-confidence-burst:520:true'
-    },
-    {
-      name: 'combat trade estimate observes losing exchange before exit',
-      got: (() => {
+      }, 'combat-burst-fire:low-confidence-burst:520:true'),
+    checkCase('combat trade estimate observes losing exchange before exit',
+      () => {
         const t = Date.now();
         bot.combatTarget = {
           id: 7,
@@ -44076,12 +39898,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.combatDisadvantageObservation = null;
         return action.reason + ':' + action.combatState?.disadvantageObservation?.kind + ':' + Boolean(action.combatState?.disadvantageObservation?.ready) + ':' + Math.round(action.combatState?.disadvantageObservation?.evidence?.selfDamage || 0);
-      })(),
-      want: 'combat-attack:trade-estimate:false:20'
-    },
-    {
-      name: 'confirmed combat trade estimate exits losing exchange',
-      got: (() => {
+      }, 'combat-attack:trade-estimate:false:20'),
+    checkCase('confirmed combat trade estimate exits losing exchange',
+      () => {
         const t = Date.now();
         bot.combatTarget = {
           id: 7,
@@ -44103,12 +39922,9 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.combatDisadvantageObservation = null;
         return action.reason + ':' + Boolean(action.combatState?.tradeEstimate?.active) + ':' + action.combatState?.disadvantageObservation?.kind + ':' + Boolean(action.combatState?.disadvantageObservation?.ready);
-      })(),
-      want: 'combat-hp-disadvantage-leave:true:trade-estimate:true'
-    },
-    {
-      name: 'combat zero damage trade estimate stays in fight while hp remains safe',
-      got: (() => {
+      }, 'combat-hp-disadvantage-leave:true:trade-estimate:true'),
+    checkCase('combat zero damage trade estimate stays in fight while hp remains safe',
+      () => {
         const t = Date.now();
         const originalNow = Date.now;
         bot.combatTarget = {
@@ -44133,12 +39949,9 @@ async function runSelfTest() {
           Date.now = originalNow;
           bot.combatTarget = null;
         }
-      })(),
-      want: 'false:true:56667'
-    },
-    {
-      name: 'combat zero damage trade estimate still exits when danger horizon is near',
-      got: (() => {
+      }, 'false:true:56667'),
+    checkCase('combat zero damage trade estimate still exits when danger horizon is near',
+      () => {
         const t = Date.now();
         const originalNow = Date.now;
         bot.combatTarget = {
@@ -44163,12 +39976,9 @@ async function runSelfTest() {
           Date.now = originalNow;
           bot.combatTarget = null;
         }
-      })(),
-      want: 'true:true:30000'
-    },
-    {
-      name: 'combat native tick interval tightens only during combat',
-      got: (() => {
+      }, 'true:true:30000'),
+    checkCase('combat native tick interval tightens only during combat',
+      () => {
         const t = 100000;
         return [
           nativeTickMinIntervalMs({ decision: { combat: true }, nowMs: t }),
@@ -44176,40 +39986,28 @@ async function runSelfTest() {
           nativeTickMinIntervalMs({ combatTarget: { at: t - 500 }, nowMs: t }),
           nativeTickMinIntervalMs({ combatTarget: { at: t - 60000 }, nowMs: t })
         ].join(',');
-      })(),
-      want: '80,120,80,120'
-    },
-    {
-      name: 'combat close pressure hp disadvantage exits before low hp threshold',
-      got: (() => {
+      }, '80,120,80,120'),
+    checkCase('combat close pressure hp disadvantage exits before low hp threshold',
+      () => {
         const action = chooseCombatAction(
           { user_id: 1, x: 0, y: 0, hp: 55, max_hp: 100, stamina_5s_remaining_milli: 3198 },
           { user_id: 7, x: 6300, y: 0, distance: 6300, current_join_mode: 'Active', hp: 61, vx: 50, drop: 20 },
           [{ ownerId: 7 }]
         );
         return action.reason + ':' + action.combatState?.hpGap + ':' + action.combatState?.pressureDisadvantage?.distance;
-      })(),
-      want: 'combat-hp-disadvantage-leave:6:6300'
-    },
-    {
-      name: 'combat sustained pressure no-damage exits earlier against healthy targets',
-      got: (() => {
+      }, 'combat-hp-disadvantage-leave:6:6300'),
+    checkCase('combat sustained pressure no-damage exits earlier against healthy targets',
+      () => {
         const state = combatSustainedPressureDisadvantageState(79, 91, 12000, 12000, true);
         return state === null ? 'wait' : state.threshold + ':' + state.targetHpMin + ':' + state.hpGap;
-      })(),
-      want: '80:75:12'
-    },
-    {
-      name: 'combat sustained pressure no-damage keeps low target recoverable',
-      got: (() => {
+      }, '80:75:12'),
+    checkCase('combat sustained pressure no-damage keeps low target recoverable',
+      () => {
         const state = combatSustainedPressureDisadvantageState(70, 61, 9000, 12000, true);
         return state === null ? 'keep-fighting' : state.threshold + ':' + state.targetHpMin + ':' + state.hpGap;
-      })(),
-      want: 'keep-fighting'
-    },
-    {
-      name: 'combat sustained pressure no-damage exits at stop-loss hp',
-      got: (() => {
+      }, 'keep-fighting'),
+    checkCase('combat sustained pressure no-damage exits at stop-loss hp',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t - 30000, lastDamageAt: t - 12000, hp: 91 };
         try {
@@ -44227,12 +40025,9 @@ async function runSelfTest() {
         } finally {
           bot.combatTarget = null;
         }
-      })(),
-      want: 'combat-hp-disadvantage-leave:80:true:22'
-    },
-    {
-      name: 'combat server stall no-damage waits for precision aim grace',
-      got: (() => {
+      }, 'combat-hp-disadvantage-leave:80:true:22'),
+    checkCase('combat server stall no-damage waits for precision aim grace',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t - 30000, lastDamageAt: t - 30000, hp: 95 };
         bot.serverPositionStall = {
@@ -44253,12 +40048,9 @@ async function runSelfTest() {
         bot.serverPositionStall = null;
         bot.testNativeEntities = null;
         return action.kind + ':' + action.aimMode + ':' + action.aimTarget?.strategyReason + ':' + Boolean(action.aimTarget?.live) + ':' + Boolean(action.combatState?.serverStallNoDamage);
-      })(),
-      want: 'attack:live-precision:coordinate-divergence:true:false'
-    },
-    {
-      name: 'combat server stall long no-damage exits before broad hp disadvantage',
-      got: (() => {
+      }, 'attack:live-precision:coordinate-divergence:true:false'),
+    checkCase('combat server stall long no-damage exits before broad hp disadvantage',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t - 36000, lastDamageAt: t - 36000, hp: 95 };
         bot.serverPositionStall = {
@@ -44277,283 +40069,184 @@ async function runSelfTest() {
         bot.combatTarget = null;
         bot.serverPositionStall = null;
         return action.reason + ':' + action.combatState?.serverStallNoDamage?.hpGap + ':' + Boolean(action.combatState?.serverStallNoDamage?.serverPositionStall?.stalled);
-      })(),
-      want: 'combat-hp-disadvantage-leave:5:true'
-    },
-    {
-      name: 'coin route uses horizontal axis when x gap dominates',
-      got: (() => {
+      }, 'combat-hp-disadvantage-leave:5:true'),
+    checkCase('coin route uses horizontal axis when x gap dominates',
+      () => {
         const dir = coinDirectionTo({ x: 0, y: 0 }, { x: 15000, y: 500 });
         return dir.dx === 1 && dir.dy === 0 && dir.axisApproach === 'x';
-      })(),
-      want: true
-    },
-    {
-      name: 'coin route releases axis approach before close target',
-      got: (() => {
+      }, true),
+    checkCase('coin route releases axis approach before close target',
+      () => {
         const dir = coinDirectionTo({ x: 0, y: 0 }, { x: 4800, y: 500 });
         return dir.dx === 1 && dir.dy === 1 && !dir.axisApproach;
-      })(),
-      want: true
-    },
-    {
-      name: 'coin axis lock releases before likely overrun',
-      got: coinAxisLockShouldHold({ dx: 1, dy: 0 }, 500, 0) === false
-        && coinAxisLockShouldHold({ dx: 1, dy: 0 }, 1200, 0) === true,
-      want: true
-    },
-    {
-      name: 'close coin pickup uses short brake pulse',
-      got: coinPickupPrecisionPulseMs(500) <= 90,
-      want: true
-    },
-    {
-      name: 'coin pickup pulse slows near target',
-      got: (() => {
+      }, true),
+    checkCase('coin axis lock releases before likely overrun',
+      () => coinAxisLockShouldHold({ dx: 1, dy: 0 }, 500, 0) === false
+        && coinAxisLockShouldHold({ dx: 1, dy: 0 }, 1200, 0) === true, true),
+    checkCase('close coin pickup uses short brake pulse',
+      () => coinPickupPrecisionPulseMs(500) <= 90, true),
+    checkCase('coin pickup pulse slows near target',
+      () => {
         const stop = coinPickupPrecisionPulseMs(20);
         const micro = coinPickupPrecisionPulseMs(80);
         const fine = coinPickupPrecisionPulseMs(250);
         const brake = coinPickupPrecisionPulseMs(500);
         const sweep = coinPickupPrecisionPulseMs(800);
         return stop < micro && micro < fine && fine < brake && brake < sweep;
-      })(),
-      want: true
-    },
-    {
-      name: 'coin pickup repeated failures reduce pulse',
-      got: coinPickupPrecisionPulseMs(500, 3) < coinPickupPrecisionPulseMs(500)
-        && coinPickupPrecisionPulseMs(500, 100) === cfg.coinPickupFailureMinPulseMs,
-      want: true
-    },
-    {
-      name: 'close coin pickup keeps moving inside old tolerance',
-      got: (() => {
+      }, true),
+    checkCase('coin pickup repeated failures reduce pulse',
+      () => coinPickupPrecisionPulseMs(500, 3) < coinPickupPrecisionPulseMs(500)
+        && coinPickupPrecisionPulseMs(500, 100) === cfg.coinPickupFailureMinPulseMs, true),
+    checkCase('close coin pickup keeps moving inside old tolerance',
+      () => {
         const dir = coinDirectionTo({ x: 0, y: 0 }, { x: 40, y: 0 });
         return dir.dx === 1 && dir.dy === 0 && dir.exactTarget === true;
-      })(),
-      want: true
-    },
-    {
-      name: 'close coin pickup stops only at exact coordinate',
-      got: (() => {
+      }, true),
+    checkCase('close coin pickup stops only at exact coordinate',
+      () => {
         const dir = coinDirectionTo({ x: 10, y: -5 }, { x: 10, y: -5 });
         return dir.dx === 0 && dir.dy === 0 && dir.exactTarget === true;
-      })(),
-      want: true
-    },
-    {
-      name: 'coin route keeps diagonal when both axes are material',
-      got: (() => {
+      }, true),
+    checkCase('coin route keeps diagonal when both axes are material',
+      () => {
         const dir = coinDirectionTo({ x: 0, y: 0 }, { x: 15000, y: 6000 });
         return dir.dx === 1 && dir.dy === 1 && !dir.axisApproach;
-      })(),
-      want: true
-    },
-    {
-      name: 'stationary active outside caution allows foot coin only',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, true),
+    checkCase('stationary active outside caution allows foot coin only',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 45000, y: 0, current_join_mode: 'Active', death_reward_preview: 7 }],
         coins: [{ drop_id: 2, x: -500, y: 0, amount: 5 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'full hp stationary non-full active does not block coin',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('full hp stationary non-full active does not block coin',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 23000, y: 0, current_join_mode: 'Active', stamina_5s_remaining_milli: 5000, death_reward_preview: 7 }],
         coins: [{ drop_id: 2, x: -18000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'stationary full-stamina active with drop is non-combat profit attack',
-      got: (() => {
+      }).kind, 'coin'),
+    checkCase('stationary full-stamina active with drop is non-combat profit attack',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 4, x: 10000, y: 0, current_join_mode: 'Active', stamina_5s_remaining_milli: 10000, stamina_5s_limit_milli: 10000, death_reward_preview: 20 }]
         });
         return action.kind + ':' + Boolean(action.combat) + ':' + action.reason;
-      })(),
-      want: 'attack:false:best-opportunity-afk-drop-target'
-    },
-    {
-      name: 'stationary full-stamina active zero drop does not beat coin pickup',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, 'attack:false:best-opportunity-afk-drop-target'),
+    checkCase('stationary full-stamina active zero drop does not beat coin pickup',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 12000, y: 0, current_join_mode: 'Active', stamina_5s_remaining_milli: 10000, stamina_5s_limit_milli: 10000 }],
         coins: [{ drop_id: 2, x: 5000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'invulnerable aliases detect positive field despite earlier zero alias',
-      got: isInvulnerable({ invulnerable_remaining_ticks: 0, invulnerableRemainingMs: 5000 }),
-      want: true
-    },
-    {
-      name: 'full hp ignores idle invulnerable active in caution range',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('invulnerable aliases detect positive field despite earlier zero alias',
+      () => isInvulnerable({ invulnerable_remaining_ticks: 0, invulnerableRemainingMs: 5000 }), true),
+    checkCase('full hp ignores idle invulnerable active in caution range',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 23000, y: 0, current_join_mode: 'Active', stamina_5s_remaining_milli: 10000, stamina_5s_limit_milli: 10000, invulnerable_remaining_ticks: 5 }],
         coins: [{ drop_id: 2, x: -18000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'full hp avoids moving invulnerable active in caution range',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('full hp avoids moving invulnerable active in caution range',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 23000, y: 0, vx: -10, vy: 0, current_join_mode: 'Active', stamina_5s_remaining_milli: 10000, stamina_5s_limit_milli: 10000, invulnerable_remaining_ticks: 5 }],
         coins: [{ drop_id: 2, x: -18000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'flee'
-    },
-    {
-      name: 'visible invulnerable player blocks nearby ordinary coin before avoidance flee',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'flee'),
+    checkCase('visible invulnerable player blocks nearby ordinary coin before avoidance flee',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 25500, y: 0, native: true, current_join_mode: 'Passive', invulnerableRemainingMs: 5000 }],
         coins: [{ drop_id: 2, x: 12300, y: 0, amount: 1, native: true }]
-      }).reason,
-      want: 'wait-for-visible-coin-refresh'
-    },
-    {
-      name: 'snapshot-only invulnerable player does not block visible ordinary coin',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('snapshot-only invulnerable player does not block visible ordinary coin',
+      () => choose({
+        self: restedSelf(),
         global: [{ user_id: 4, x: 25500, y: 0, current_join_mode: 'Passive', invulnerableRemainingMs: 5000 }],
         coins: [{ drop_id: 2, x: 12300, y: 0, amount: 1, native: true }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'invulnerable active blocks coin route in same direction',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('invulnerable active blocks coin route in same direction',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 50000, y: 0, vx: -10, vy: 0, current_join_mode: 'Active', stamina_5s_remaining_milli: 10000, stamina_5s_limit_milli: 10000, invulnerable: true }],
         coins: [{ drop_id: 2, x: 22000, y: 0, amount: 1 }]
-      }).reason,
-      want: 'wait-for-visible-coin-refresh'
-    },
-    {
-      name: 'invulnerable active allows coin away from its direction',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('invulnerable active allows coin away from its direction',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 50000, y: 0, current_join_mode: 'Active', stamina_5s_remaining_milli: 10000, stamina_5s_limit_milli: 10000, invulnerable: true }],
         coins: [{ drop_id: 2, x: -18000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'invulnerable drop target is avoided instead of attacked',
-      got: (() => {
+      }).kind, 'coin'),
+    checkCase('invulnerable drop target is avoided instead of attacked',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 4, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 20, invulnerable: true }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'flee:avoid-invulnerable-target'
-    },
-    {
-      name: 'pursuit leave threshold shortens for non-full hp and invulnerable chaser',
-      got: [
+      }, 'flee:avoid-invulnerable-target'),
+    checkCase('pursuit leave threshold shortens for non-full hp and invulnerable chaser',
+      () => [
         pursuitLeaveThresholdForTest({ hp: 97, max_hp: 100 }, { current_join_mode: 'Active' }),
         pursuitLeaveThresholdForTest({ hp: 80, max_hp: 100 }, { current_join_mode: 'Active' }),
         pursuitLeaveThresholdForTest({ hp: 100, max_hp: 100 }, { current_join_mode: 'Active', invulnerable: true }),
         pursuitLeaveThresholdForTest({ hp: 80, max_hp: 100 }, { current_join_mode: 'Active', invulnerable: true })
-      ].join(','),
-      want: '300000,90000,60000,45000'
-    },
-    {
-      name: 'combat action suppresses same-target pursuit leave',
-      got: [
+      ].join(','), '300000,90000,60000,45000'),
+    checkCase('combat action suppresses same-target pursuit leave',
+      () => [
         pursuitLeaveSuppressedByCombatAction({ id: 7 }, { combat: true, target: { id: 7 } }),
         pursuitLeaveSuppressedByCombatAction({ id: 7 }, { combat: true, target: { id: 8 } }),
         pursuitLeaveSuppressedByCombatAction({ id: 7 }, { combat: false, target: { id: 7 } })
-      ].join(','),
-      want: 'true,false,false'
-    },
-    {
-      name: 'defensive target switch requires immediate incoming bullet',
-      got: [
+      ].join(','), 'true,false,false'),
+    checkCase('defensive target switch requires immediate incoming bullet',
+      () => [
         defensiveTargetOverridesEngaged({ user_id: 1 }, { user_id: 2, incomingBullet: { ownerId: 2, distance: 12000 } }),
         defensiveTargetOverridesEngaged({ user_id: 1 }, { user_id: 2, incomingBullet: { ownerId: 2, distance: 2500 } }),
         defensiveTargetOverridesEngaged({ user_id: 1 }, { user_id: 2, incomingBullet: { ownerId: 2, timeToImpactMs: 500 } })
-      ].join(','),
-      want: 'false,true,true'
-    },
-    {
-      name: 'whitelisted afk drop target is not attacked',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      ].join(','), 'false,true,true'),
+    checkCase('whitelisted afk drop target is not attacked',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 9, name: '文月', x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 100 }]
-      }).kind,
-      want: 'wait'
-    },
-    {
-      name: 'whitelisted firing target is not shot defensively',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'wait'),
+    checkCase('whitelisted firing target is not shot defensively',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 9, name: 'Firefox\u200e', x: 10000, y: 0, current_join_mode: 'Passive', firing: true, hp: 100, death_reward_preview: 100 }]
-      }).kind,
-      want: 'wait'
-    },
-    {
-      name: 'target whitelist matches username only, not ids',
-      got: isWhitelistedTarget({ user_id: '文月', id: 'Firefox', name: 'NotListed' }),
-      want: false
-    },
-    {
-      name: 'target whitelist parser trims and deduplicates usernames',
-      got: JSON.stringify(parseTargetWhitelistNames({ usernames: [' 文月 ', 'Firefox\u200e', 'Firefox', '文月', '', null] }, cfg.targetWhitelistMaxNames)),
-      want: JSON.stringify(['文月', 'Firefox'])
-    },
-
-    {
-      name: 'safe near coin beats active caution migration',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'wait'),
+    checkCase('target whitelist matches username only, not ids',
+      () => isWhitelistedTarget({ user_id: '文月', id: 'Firefox', name: 'NotListed' }), false),
+    checkCase('target whitelist parser trims and deduplicates usernames',
+      () => JSON.stringify(parseTargetWhitelistNames({ usernames: [' 文月 ', 'Firefox\u200e', 'Firefox', '文月', '', null] }, cfg.targetWhitelistMaxNames)),
+      JSON.stringify(['文月', 'Firefox'])),
+    checkCase('safe near coin beats active caution migration',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 50000, y: 0, current_join_mode: 'Active', vx: -50, death_reward_preview: 7 }],
         coins: [{ drop_id: 2, x: -1000, y: 0, amount: 5 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'full hp active caution no longer blocks medium coin',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('full hp active caution no longer blocks medium coin',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 24000, y: 0, current_join_mode: 'Active', vx: -50 }],
         coins: [{ drop_id: 2, x: -22000, y: 0, amount: 5 }]
-      }).kind,
-      want: 'seek-coin'
-    },
-    {
-      name: 'visible coin before active danger radius beats snapshot wait',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'seek-coin'),
+    checkCase('visible coin before active danger radius beats snapshot wait',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 30000, y: 0, current_join_mode: 'Active', vx: -50 }],
         coins: [{ drop_id: 2, x: 10000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'combat target in range beats active caution',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('combat target in range beats active caution',
+      () => choose({
+        self: restedSelf(),
         local: [
           { user_id: 4, x: 24000, y: 0, current_join_mode: 'Active', vx: -50 },
           { user_id: 17, x: 10000, y: 0, current_join_mode: 'Passive', vx: 30, death_reward_preview: 17 }
         ]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: 'passive runner combat closes and uses visible intercept',
-      got: (() => {
-        const self = { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 };
+      }).kind, 'attack'),
+    checkCase('passive runner combat closes and uses visible intercept',
+      () => {
+        const self = restedSelf({ max_hp: 100 });
         const target = {
           user_id: 4,
           name: 'runner',
@@ -44582,13 +40275,10 @@ async function runSelfTest() {
           action.aimTarget?.passiveRunner,
           Boolean(action.combatState?.passiveRunner)
         ].join('|');
-      })(),
-      want: 'combat-passive-runner-close|1|0|passive-runner-intercept|true|true'
-    },
-    {
-      name: 'passive runner closes inside normal preferred spacing',
-      got: (() => {
-        const self = { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 };
+      }, 'combat-passive-runner-close|1|0|passive-runner-intercept|true|true'),
+    checkCase('passive runner closes inside normal preferred spacing',
+      () => {
+        const self = restedSelf({ max_hp: 100 });
         const target = {
           user_id: 4,
           name: 'runner',
@@ -44614,12 +40304,9 @@ async function runSelfTest() {
           action.combatState?.pressureClose?.closeRange,
           action.combatState?.passiveRunner?.active
         ].join('|');
-      })(),
-      want: 'combat-passive-runner-close|1|4500|true'
-    },
-    {
-      name: 'passive runner keeps firing below ordinary dodge reserve',
-      got: (() => {
+      }, 'combat-passive-runner-close|1|4500|true'),
+    checkCase('passive runner keeps firing below ordinary dodge reserve',
+      () => {
         const self = { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 2200 };
         const target = {
           user_id: 4,
@@ -44647,13 +40334,10 @@ async function runSelfTest() {
           action.combatState?.shooting?.passiveRunnerFireWindow,
           action.combatState?.shooting?.trend?.stance
         ].join('|');
-      })(),
-      want: 'combat-burst-fire|true|1800|true|passive-runner'
-    },
-    {
-      name: 'passive runner waits for confirm window',
-      got: (() => {
-        const self = { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 };
+      }, 'combat-burst-fire|true|1800|true|passive-runner'),
+    checkCase('passive runner waits for confirm window',
+      () => {
+        const self = restedSelf({ max_hp: 100 });
         const target = {
           user_id: 4,
           name: 'runner',
@@ -44679,13 +40363,10 @@ async function runSelfTest() {
           action.combatState?.passiveRunner?.confirmed,
           action.combatState?.passiveRunner?.engagedMs >= action.combatState?.passiveRunner?.confirmMs
         ].join('|');
-      })(),
-      want: 'combat-attack|false|false|false'
-    },
-    {
-      name: 'passive runner disables after target real bullet history',
-      got: (() => {
-        const self = { user_id: 1, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 };
+      }, 'combat-attack|false|false|false'),
+    checkCase('passive runner disables after target real bullet history',
+      () => {
+        const self = restedSelf({ max_hp: 100 });
         const target = {
           user_id: 4,
           name: 'runner',
@@ -44718,12 +40399,9 @@ async function runSelfTest() {
           Boolean(action.combatState?.passiveRunner?.active),
           action.combatState?.passiveRunner?.seenTargetRealBulletMs > 0
         ].join('|');
-      })(),
-      want: 'false|true'
-    },
-    {
-      name: 'winning pressure keeps firing to finish low target',
-      got: (() => {
+      }, 'false|true'),
+    checkCase('winning pressure keeps firing to finish low target',
+      () => {
         const t = Date.now();
         bot.combatTarget = { id: 7, at: t - 30000, lastDamageAt: t - 8000, hp: 70 };
         try {
@@ -44742,240 +40420,165 @@ async function runSelfTest() {
         } finally {
           bot.combatTarget = null;
         }
-      })(),
-      want: 'combat-burst-fire|true|1800|true|winning-pressure'
-    },
-    {
-      name: 'return block prevents moving back toward nearby active',
-      got: blockThreatReturnAction(
+      }, 'combat-burst-fire|true|1800|true|winning-pressure'),
+    checkCase('return block prevents moving back toward nearby active',
+      () => blockThreatReturnAction(
         { user_id: 1, x: 0, y: 0 },
         [decorateThreat({ x: 0, y: 0 }, { user_id: 4, x: 23000, y: 0, current_join_mode: 'Active' })],
         { kind: 'coin', dx: 1, dy: 0 }
-      ).kind,
-      want: 'flee'
-    },
-    {
-      name: 'return block allows moving away from nearby active',
-      got: blockThreatReturnAction(
+      ).kind, 'flee'),
+    checkCase('return block allows moving away from nearby active',
+      () => blockThreatReturnAction(
         { user_id: 1, x: 0, y: 0 },
         [decorateThreat({ x: 0, y: 0 }, { user_id: 4, x: 23000, y: 0, current_join_mode: 'Active' })],
         { kind: 'coin', dx: -1, dy: 0, target: { distance: 500 } }
-      ).kind,
-      want: 'coin'
-    },
-    {
-      name: 'return block scans instead of fleeing when already backing away',
-      got: blockThreatReturnAction(
+      ).kind, 'coin'),
+    checkCase('return block scans instead of fleeing when already backing away',
+      () => blockThreatReturnAction(
         { user_id: 1, x: 0, y: 0 },
         [decorateThreat({ x: 0, y: 0 }, { user_id: 4, x: 23000, y: 0, current_join_mode: 'Active' })],
         { kind: 'coin', dx: -1, dy: 0, target: { distance: 5000 } }
-      ).kind,
-      want: 'patrol'
-    },
-    {
-      name: 'return block scans instead of far fleeing when not heading toward active',
-      got: blockThreatReturnAction(
+      ).kind, 'patrol'),
+    checkCase('return block scans instead of far fleeing when not heading toward active',
+      () => blockThreatReturnAction(
         { user_id: 1, x: 0, y: 0 },
         [decorateThreat({ x: 0, y: 0 }, { user_id: 4, x: 23000, y: 0, current_join_mode: 'Active' })],
         { kind: 'seek-coin', dx: 0, dy: -1, target: { distance: 90000 } }
-      ).kind,
-      want: 'patrol'
-    },
-    {
-      name: 'return block scans inside exit radius when moving away after fresh injection',
-      got: blockThreatReturnAction(
+      ).kind, 'patrol'),
+    checkCase('return block scans inside exit radius when moving away after fresh injection',
+      () => blockThreatReturnAction(
         { user_id: 1, x: 0, y: 0 },
         [decorateThreat({ x: 0, y: 0 }, { user_id: 4, x: 23000, y: 0, current_join_mode: 'Active' })],
         { kind: 'seek-coin', dx: -1, dy: -1, target: { distance: 120000 } }
-      ).kind,
-      want: 'patrol'
-    },
-    {
-      name: 'return block guards against turning back inside 25k cap',
-      got: blockThreatReturnAction(
+      ).kind, 'patrol'),
+    checkCase('return block guards against turning back inside 25k cap',
+      () => blockThreatReturnAction(
         { user_id: 1, x: 0, y: 0 },
         [decorateThreat({ x: 0, y: 0 }, { user_id: 4, x: 23000, y: 0, current_join_mode: 'Active' })],
         { kind: 'seek-coin', dx: 1, dy: 0, target: { distance: 120000 } }
-      ).kind,
-      want: 'flee'
-    },
-    {
-      name: 'return block allows moving after 25k cap',
-      got: blockThreatReturnAction(
+      ).kind, 'flee'),
+    checkCase('return block allows moving after 25k cap',
+      () => blockThreatReturnAction(
         { user_id: 1, x: 0, y: 0 },
         [decorateThreat({ x: 0, y: 0 }, { user_id: 4, x: 30000, y: 0, current_join_mode: 'Active' })],
         { kind: 'seek-coin', dx: -1, dy: 0, target: { distance: 120000 } }
-      ).kind,
-      want: 'seek-coin'
-    },
-    {
-      name: 'far active does not re-enable snapshot coin travel away from it',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      ).kind, 'seek-coin'),
+    checkCase('far active does not re-enable snapshot coin travel away from it',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 40000, y: 0, current_join_mode: 'Active' }],
         coins: [
           { drop_id: 2, x: -90000, y: -1000, amount: 1, snapshot: true },
           { drop_id: 3, x: -94000, y: 2000, amount: 1, snapshot: true },
           { drop_id: 4, x: -98000, y: -2000, amount: 1, snapshot: true }
         ]
-      }).reason,
-      want: 'wait-for-visible-coin-refresh'
-    },
-    {
-      name: 'far active does not re-enable snapshot coin travel beyond it',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('far active does not re-enable snapshot coin travel beyond it',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 4, x: 40000, y: 0, current_join_mode: 'Active' }],
         coins: [
           { drop_id: 2, x: 70000, y: -1000, amount: 1, snapshot: true },
           { drop_id: 3, x: 74000, y: 2000, amount: 1, snapshot: true },
           { drop_id: 4, x: 78000, y: -2000, amount: 1, snapshot: true }
         ]
-      }).reason,
-      want: 'wait-for-visible-coin-refresh'
-      },
-    {
-      name: 'full hp low stamina waits when no snapshot coin exists',
-      got: choose({
+      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('full hp low stamina waits when no snapshot coin exists',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 2000 },
         global: [{ user_id: 4, x: 20000, y: 0, current_join_mode: 'Active', vx: -50, death_reward_preview: 7 }]
-      }).kind,
-      want: 'wait'
-    },
-    {
-      name: 'low stamina picks close safe coin',
-      got: choose({
+      }).kind, 'wait'),
+    checkCase('low stamina picks close safe coin',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 6000 },
         coins: [{ drop_id: 1, x: 5000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'low stamina still picks medium coin',
-      got: choose({
+      }).kind, 'coin'),
+    checkCase('low stamina still picks medium coin',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 6000 },
         coins: [{ drop_id: 1, x: 9000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'medium stamina still seeks far visible coin',
-      got: choose({
+      }).kind, 'coin'),
+    checkCase('medium stamina still seeks far visible coin',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 7000 },
         coins: [{ drop_id: 1, x: 20000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'seek-coin'
-    },
-    {
-      name: 'medium stamina picks edge near coin',
-      got: choose({
+      }).kind, 'seek-coin'),
+    checkCase('medium stamina picks edge near coin',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 7000 },
         coins: [{ drop_id: 1, x: 13000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'medium stamina still picks medium coin',
-      got: choose({
+      }).kind, 'coin'),
+    checkCase('medium stamina still picks medium coin',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 7000 },
         coins: [{ drop_id: 1, x: 15000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'stationary afk target in range is shot without combat',
-      got: (() => {
+      }).kind, 'coin'),
+    checkCase('stationary afk target in range is shot without combat',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 7, x: 12000, y: 0, current_join_mode: 'Passive', death_reward_preview: 9 }]
         });
         return action.kind + ':' + Boolean(action.combat);
-      })(),
-      want: 'attack:false'
-    },
-    {
-      name: 'recently active idle target is not treated as afk profit',
-      got: (() => {
+      }, 'attack:false'),
+    checkCase('recently active idle target is not treated as afk profit',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 7, x: 12000, y: 0, current_join_mode: 'Passive', death_reward_preview: 100, recentActivityAgeMs: 5000 }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'wait:wait-for-visible-coin-refresh'
-    },
-    {
-      name: 'low value afk target in range is skipped',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, 'wait:wait-for-visible-coin-refresh'),
+    checkCase('low value afk target in range is skipped',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 2 }]
-      }).kind,
-      want: 'wait'
-    },
-    {
-      name: 'high own drop still allows afk shot',
-      got: choose({
+      }).kind, 'wait'),
+    checkCase('high own drop still allows afk shot',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000, drop: 30 },
         local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 12 }]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: 'worthwhile close passive target is shot without combat',
-      got: choose({
+      }).kind, 'attack'),
+    checkCase('worthwhile close passive target is shot without combat',
+      () => choose({
         self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000, drop: 30 },
         local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 16 }]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: 'near passive drop can beat lower coin target',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'attack'),
+    checkCase('near passive drop can beat lower coin target',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 9 }],
         coins: [{ drop_id: 1, x: 5000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: 'same value coin beats afk drop after shot stamina cost',
-      got: (() => {
+      }).kind, 'attack'),
+    checkCase('same value coin beats afk drop after shot stamina cost',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 5 }],
           coins: [{ drop_id: 1, x: 10000, y: 0, amount: 5 }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'coin:best-opportunity-coin'
-    },
-    {
-      name: '500m drop five afk loses to 100m one coin by pickup travel cost',
-      got: (() => {
+      }, 'coin:best-opportunity-coin'),
+    checkCase('500m drop five afk loses to 100m one coin by pickup travel cost',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           global: [{ user_id: 7, x: 50000, y: 0, current_join_mode: 'Passive', death_reward_preview: 5 }],
           coins: [{ drop_id: 1, x: -10000, y: 0, amount: 1, native: true }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'coin:best-opportunity-coin'
-    },
-    {
-      name: 'same distance ten coin beats drop ten after kill pickup cost',
-      got: (() => {
+      }, 'coin:best-opportunity-coin'),
+    checkCase('same distance ten coin beats drop ten after kill pickup cost',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 10 }],
           coins: [{ drop_id: 1, x: 10000, y: 0, amount: 10, native: true }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'coin:best-opportunity-coin'
-    },
-    {
-      name: 'held high value coin resists afk drop target switch',
-      got: (() => {
+      }, 'coin:best-opportunity-coin'),
+    checkCase('held high value coin resists afk drop target switch',
+      () => {
         const t = Date.now();
         bot.opportunityChoice = {
           key: 'coin:1',
@@ -44991,7 +40594,7 @@ async function runSelfTest() {
           until: t + cfg.opportunitySwitchHoldMs
         };
         const action = pickBestOpportunity(
-          { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          restedSelf(),
           [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 100, distance: 10000, drop: 100 }],
           [{ drop_id: 1, x: 30000, y: 0, amount: 10, native: true, distance: 30000 }],
           []
@@ -44999,14 +40602,11 @@ async function runSelfTest() {
         const remembered = bot.opportunityChoice?.type + ':' + bot.opportunityChoice?.id;
         bot.opportunityChoice = null;
         return action.kind + ':' + action.reason + ':' + action.id + ':' + remembered;
-      })(),
-      want: 'seek-coin:best-opportunity-visible-coin:1:coin:1'
-    },
-    {
-      name: 'visible coin route beats closer single coin by route roi',
-      got: (() => {
+      }, 'seek-coin:best-opportunity-visible-coin:1:coin:1'),
+    checkCase('visible coin route beats closer single coin by route roi',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           coins: [
             { drop_id: 1, x: -8000, y: 0, amount: 1, native: true },
             { drop_id: 2, x: 12000, y: 0, amount: 1, native: true },
@@ -45015,12 +40615,9 @@ async function runSelfTest() {
           ]
         });
         return action.kind + ':' + action.reason + ':' + action.id + ':' + action.coinRoute?.legCount + ':' + action.coinRoute?.points?.length + ':' + action.coinRoute?.value;
-      })(),
-      want: 'coin:best-opportunity-coin-route:2:3:3:3'
-    },
-    {
-      name: 'held coin route keeps first coin through near tie replans',
-      got: (() => {
+      }, 'coin:best-opportunity-coin-route:2:3:3:3'),
+    checkCase('held coin route keeps first coin through near tie replans',
+      () => {
         const t = Date.now();
         bot.opportunityChoice = {
           key: 'coin:1',
@@ -45049,12 +40646,9 @@ async function runSelfTest() {
         const remembered = bot.opportunityChoice?.id + ':' + (bot.opportunityChoice?.coinRouteIds || []).join('-');
         bot.opportunityChoice = null;
         return action.kind + ':' + action.reason + ':' + action.id + ':' + Boolean(action.routeHeld) + ':' + action.coinRoute?.ids?.join('-') + ':' + remembered;
-      })(),
-      want: 'coin:best-opportunity-coin-route:1:true:1-3-2:1:1-3-2'
-    },
-    {
-      name: 'held coin route switches first coin when route score is clearly better',
-      got: (() => {
+      }, 'coin:best-opportunity-coin-route:1:true:1-3-2:1:1-3-2'),
+    checkCase('held coin route switches first coin when route score is clearly better',
+      () => {
         const t = Date.now();
         bot.opportunityChoice = {
           key: 'coin:1',
@@ -45082,12 +40676,9 @@ async function runSelfTest() {
         });
         bot.opportunityChoice = null;
         return action.kind + ':' + action.reason + ':' + action.id + ':' + Boolean(action.routeHeld) + ':' + action.coinRoute?.ids?.join('-');
-      })(),
-      want: 'coin:best-opportunity-coin-route:2:false:2-3-1'
-    },
-    {
-      name: 'held nearby single coin blocks farther coin route first target',
-      got: (() => {
+      }, 'coin:best-opportunity-coin-route:2:false:2-3-1'),
+    checkCase('held nearby single coin blocks farther coin route first target',
+      () => {
         const t = Date.now();
         bot.opportunityChoice = {
           key: 'coin:1',
@@ -45104,7 +40695,7 @@ async function runSelfTest() {
           until: t + cfg.opportunitySwitchHoldMs
         };
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           coins: [
             { drop_id: 1, x: -8900, y: 0, amount: 1, native: true },
             { drop_id: 2, x: 21700, y: 0, amount: 1, native: true },
@@ -45115,12 +40706,9 @@ async function runSelfTest() {
         const remembered = bot.opportunityChoice?.id + ':' + bot.opportunityChoice?.reason;
         bot.opportunityChoice = null;
         return action.kind + ':' + action.reason + ':' + action.id + ':' + Boolean(action.coinRoute) + ':' + remembered;
-      })(),
-      want: 'coin:best-opportunity-coin:1:false:1:best-opportunity-coin'
-    },
-    {
-      name: 'held nearby single coin can become same-first coin route',
-      got: (() => {
+      }, 'coin:best-opportunity-coin:1:false:1:best-opportunity-coin'),
+    checkCase('held nearby single coin can become same-first coin route',
+      () => {
         const t = Date.now();
         bot.opportunityChoice = {
           key: 'coin:1',
@@ -45137,7 +40725,7 @@ async function runSelfTest() {
           until: t + cfg.opportunitySwitchHoldMs
         };
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           coins: [
             { drop_id: 1, x: 8900, y: 0, amount: 1, native: true },
             { drop_id: 2, x: 10000, y: 0, amount: 1, native: true },
@@ -45147,14 +40735,11 @@ async function runSelfTest() {
         const remembered = bot.opportunityChoice?.id + ':' + bot.opportunityChoice?.reason + ':' + (bot.opportunityChoice?.coinRouteIds || []).join('-');
         bot.opportunityChoice = null;
         return action.kind + ':' + action.reason + ':' + action.id + ':' + action.coinRoute?.ids?.join('-') + ':' + remembered;
-      })(),
-      want: 'coin:best-opportunity-coin-route:1:1-2-3:1:best-opportunity-coin-route:1-2-3'
-    },
-    {
-      name: 'same first weaker coin route stays preview-only when single coin roi is higher',
-      got: (() => {
+      }, 'coin:best-opportunity-coin-route:1:1-2-3:1:best-opportunity-coin-route:1-2-3'),
+    checkCase('same first weaker coin route stays preview-only when single coin roi is higher',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           coins: [
             { drop_id: 1, x: 2000, y: 0, amount: 1, native: true },
             { drop_id: 2, x: 16000, y: 0, amount: 1, native: true },
@@ -45162,14 +40747,11 @@ async function runSelfTest() {
           ]
         });
         return action.kind + ':' + action.reason + ':' + action.id + ':' + Boolean(action.coinRoute) + ':' + action.score;
-      })(),
-      want: 'coin:best-opportunity-coin:1:false:300000'
-    },
-    {
-      name: 'visible afk drop still beats weaker coin route by stamina roi',
-      got: (() => {
+      }, 'coin:best-opportunity-coin:1:false:300000'),
+    checkCase('visible afk drop still beats weaker coin route by stamina roi',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 7, x: 9000, y: 0, current_join_mode: 'Passive', death_reward_preview: 9 }],
           coins: [
             { drop_id: 1, x: -12000, y: 0, amount: 1, native: true },
@@ -45177,14 +40759,11 @@ async function runSelfTest() {
           ]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'attack:best-opportunity-afk-drop-target'
-    },
-    {
-      name: 'same first weaker coin route stays preview-only near non-avoidance active',
-      got: (() => {
+      }, 'attack:best-opportunity-afk-drop-target'),
+    checkCase('same first weaker coin route stays preview-only near non-avoidance active',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           local: [{ user_id: 4, x: 30000, y: 0, current_join_mode: 'Active', vx: -50 }],
           coins: [
             { drop_id: 1, x: -8000, y: 0, amount: 1, native: true },
@@ -45193,14 +40772,11 @@ async function runSelfTest() {
           ]
         });
         return action.reason + ':' + Boolean(action.coinRoute);
-      })(),
-      want: 'best-opportunity-coin:false'
-    },
-    {
-      name: 'coin route does not skip much closer local coin',
-      got: (() => {
+      }, 'best-opportunity-coin:false'),
+    checkCase('coin route does not skip much closer local coin',
+      () => {
         const action = choose({
-          self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+          self: restedSelf(),
           coins: [
             { drop_id: 1, x: -8000, y: 0, amount: 1, native: true },
             { drop_id: 2, x: 22000, y: 0, amount: 1, native: true },
@@ -45209,13 +40785,10 @@ async function runSelfTest() {
           ]
         });
         return action.kind + ':' + action.reason + ':' + action.id + ':' + Boolean(action.coinRoute);
-      })(),
-      want: 'coin:best-opportunity-coin:1:false'
-    },
-    {
-      name: 'coin route leg threat block rejects path through invulnerable danger',
-      got: (() => {
-        const self = { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 };
+      }, 'coin:best-opportunity-coin:1:false'),
+    checkCase('coin route leg threat block rejects path through invulnerable danger',
+      () => {
+        const self = restedSelf();
         const threat = decorateThreat(self, { user_id: 4, x: 50000, y: 0, current_join_mode: 'Active', vx: -50, invulnerable: true });
         const route = pickCoinRouteOpportunity(self, [
           { drop_id: 1, x: 10000, y: 0, amount: 1, native: true },
@@ -45226,12 +40799,9 @@ async function runSelfTest() {
           { drop_id: 6, x: -10000, y: -1000, amount: 1, native: true }
         ], [threat]);
         return route ? route.drop_id + ':' + route.coinRoute?.ids?.join(',') : 'none';
-      })(),
-      want: '4:4,5,6'
-    },
-    {
-      name: 'coin route rejects unaffordable whole route',
-      got: (() => {
+      }, '4:4,5,6'),
+    checkCase('coin route rejects unaffordable whole route',
+      () => {
         const self = {
           user_id: 1,
           x: 0,
@@ -45252,30 +40822,21 @@ async function runSelfTest() {
           []
         );
         return action ? action.reason + ':' + action.id + ':' + Boolean(action.coinRoute) : 'none';
-      })(),
-      want: 'best-opportunity-coin:1:false'
-    },
-    {
-      name: 'shot stamina can make a lower coin beat a low drop target',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }, 'best-opportunity-coin:1:false'),
+    checkCase('shot stamina can make a lower coin beat a low drop target',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 5 }],
         coins: [{ drop_id: 1, x: 3000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'coin'
-    },
-    {
-      name: 'higher drop still wins when stamina yield is better',
-      got: choose({
-        self: { user_id: 1, x: 0, y: 0, hp: 100, stamina_5s_remaining_milli: 10000 },
+      }).kind, 'coin'),
+    checkCase('higher drop still wins when stamina yield is better',
+      () => choose({
+        self: restedSelf(),
         local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', death_reward_preview: 9 }],
         coins: [{ drop_id: 1, x: 5000, y: 0, amount: 1 }]
-      }).kind,
-      want: 'attack'
-    },
-    {
-      name: 'low long stamina skips far visible coin',
-      got: choose({
+      }).kind, 'attack'),
+    checkCase('low long stamina skips far visible coin',
+      () => choose({
         self: {
           user_id: 1,
           x: 0,
@@ -45286,12 +40847,9 @@ async function runSelfTest() {
           stamina_1d_remaining_milli: 3500
         },
         coins: [{ drop_id: 1, x: 20000, y: 0, amount: 100 }]
-      }).kind,
-      want: 'leave'
-    },
-    {
-      name: 'low 1h stamina visible coin exits instead of waiting',
-      got: choose({
+      }).kind, 'leave'),
+    checkCase('low 1h stamina visible coin exits instead of waiting',
+      () => choose({
         self: {
           user_id: 1,
           x: 0,
@@ -45302,12 +40860,9 @@ async function runSelfTest() {
           stamina_1d_remaining_milli: 3500
         },
         coins: [{ drop_id: 1, x: 20000, y: 0, amount: 100 }]
-      }).reason,
-      want: 'stamina-budget-coin-leave'
-    },
-    {
-      name: 'low daily stamina goes to nearest visible coin instead of waiting for roi',
-      got: (() => {
+      }).reason, 'stamina-budget-coin-leave'),
+    checkCase('low daily stamina goes to nearest visible coin instead of waiting for roi',
+      () => {
         const action = choose({
           self: {
             user_id: 1,
@@ -45324,12 +40879,9 @@ async function runSelfTest() {
           ]
         });
         return action.reason + ':' + action.id;
-      })(),
-      want: 'daily-stamina-final-visible-coin:1'
-    },
-    {
-      name: 'low long stamina still takes foot coin',
-      got: choose({
+      }, 'daily-stamina-final-visible-coin:1'),
+    checkCase('low long stamina still takes foot coin',
+      () => choose({
         self: {
           user_id: 1,
           x: 0,
@@ -45343,12 +40895,9 @@ async function runSelfTest() {
           { drop_id: 1, x: 500, y: 0, amount: 1 },
           { drop_id: 2, x: 20000, y: 0, amount: 100 }
         ]
-      }).id,
-      want: 1
-    },
-    {
-      name: '1h budget below nearest foot coin exits',
-      got: choose({
+      }).id, 1),
+    checkCase('1h budget below nearest foot coin exits',
+      () => choose({
         self: {
           user_id: 1,
           x: 0,
@@ -45359,12 +40908,9 @@ async function runSelfTest() {
           stamina_1d_remaining_milli: 100000
         },
         coins: [{ drop_id: 1, x: 500, y: 0, amount: 1 }]
-      }).reason,
-      want: 'stamina-budget-coin-leave'
-    },
-    {
-      name: 'low 1h stamina ignores snapshot for budget before idle fallback',
-      got: choose({
+      }).reason, 'stamina-budget-coin-leave'),
+    checkCase('low 1h stamina ignores snapshot for budget before idle fallback',
+      () => choose({
         self: {
           user_id: 1,
           x: 0,
@@ -45376,12 +40922,9 @@ async function runSelfTest() {
         },
         coins: [{ drop_id: 2, x: 52000, y: 0, amount: 1, snapshot: true }],
         snapshotWaitAgeMs: 60000
-      }).reason,
-      want: 'wait-for-visible-coin-refresh'
-    },
-    {
-      name: 'low daily stamina does not use snapshot-only final coin',
-      got: choose({
+      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('low daily stamina does not use snapshot-only final coin',
+      () => choose({
         self: {
           user_id: 1,
           x: 0,
@@ -45393,12 +40936,9 @@ async function runSelfTest() {
         },
         coins: [{ drop_id: 2, x: 12000, y: 0, amount: 1, snapshot: true }],
         snapshotWaitAgeMs: 60000
-      }).reason,
-      want: 'wait-for-visible-coin-refresh'
-    },
-    {
-      name: 'low long stamina target-only budget block waits for visible coin refresh',
-      got: (() => {
+      }).reason, 'wait-for-visible-coin-refresh'),
+    checkCase('low long stamina target-only budget block waits for visible coin refresh',
+      () => {
         const action = choose({
           self: {
             user_id: 1,
@@ -45412,66 +40952,43 @@ async function runSelfTest() {
           local: [{ user_id: 7, x: 10000, y: 0, current_join_mode: 'Passive', hp: 100, death_reward_preview: 100 }]
         });
         return action.kind + ':' + action.reason;
-      })(),
-      want: 'wait:wait-for-visible-coin-refresh'
-    },
-    {
-      name: 'stamina budget leave summary identifies nearest coin',
-      got: offlineLeaveSummaryText('stamina budget coin leave', { staminaBudgetExit: { window: '1h', distance: 20000 } }),
-      want: '一小时体力不足以拾取最近金币，退出等待重连'
-    },
-    {
-      name: 'same enemy relogin repeat backoff is disabled',
-      got: [
+      }, 'wait:wait-for-visible-coin-refresh'),
+    checkCase('stamina budget leave summary identifies nearest coin',
+      () => offlineLeaveSummaryText('stamina budget coin leave', { staminaBudgetExit: { window: '1h', distance: 20000 } }),
+      '一小时体力不足以拾取最近金币，退出等待重连'),
+    checkCase('same enemy relogin repeat backoff is disabled',
+      () => [
         enemyRepeatDelayMsForCount(1),
         enemyRepeatDelayMsForCount(2),
         enemyRepeatDelayMsForCount(3),
         enemyRepeatDelayMsForCount(4)
-      ].join(','),
-      want: '0,0,0,0'
-    },
-    {
-	      name: 'stamina leave summary identifies hourly limit',
-	      got: offlineLeaveSummaryText('offline leave wait', { staminaExhausted: { longExhausted: ['1h'] } }),
-		      want: '一小时体力到达限制，退出等待重连'
-	    },
-	    {
-	      name: 'stamina leave summary identifies long-window limits',
-	      got: offlineLeaveSummaryText('stamina exhausted', { staminaExhausted: { exhausted: ['5s', '1h', '1d'] } }),
-	      want: '一小时和一天体力到达限制，退出等待重连'
-	    },
-	    {
-	      name: 'stamina leave summary identifies daily limit',
-	      got: offlineLeaveSummaryText('stamina exhausted', { staminaExhausted: { exhausted: ['5s', '1d'] } }),
-	      want: '一天体力到达限制，退出等待重连'
-	    },
-	    {
-	      name: 'stale daily stamina hold is contradicted by preserved session stamina',
-	      got: String(staminaHoldContradictedByStaminaEvidence(
+      ].join(','), '0,0,0,0'),
+    checkCase('stamina leave summary identifies hourly limit',
+      () => offlineLeaveSummaryText('offline leave wait', { staminaExhausted: { longExhausted: ['1h'] } }),
+      '一小时体力到达限制，退出等待重连'),
+    checkCase('stamina leave summary identifies long-window limits',
+      () => offlineLeaveSummaryText('stamina exhausted', { staminaExhausted: { exhausted: ['5s', '1h', '1d'] } }),
+      '一小时和一天体力到达限制，退出等待重连'),
+    checkCase('stamina leave summary identifies daily limit',
+      () => offlineLeaveSummaryText('stamina exhausted', { staminaExhausted: { exhausted: ['5s', '1d'] } }),
+      '一天体力到达限制，退出等待重连'),
+    checkCase('stale daily stamina hold is contradicted by preserved session stamina',
+      () => String(staminaHoldContradictedByStaminaEvidence(
 	        { longExhausted: ['1h', '1d'] },
 	        { stamina1dLastRemaining: 12658427, stamina1dLastLimit: 20000000 },
 	        1000
-	      )),
-	      want: 'true'
-	    },
-	    {
-	      name: 'daily stamina hold is not contradicted without remaining stamina evidence',
-	      got: String(staminaHoldContradictedByStaminaEvidence(
+	      )), 'true'),
+    checkCase('daily stamina hold is not contradicted without remaining stamina evidence',
+      () => String(staminaHoldContradictedByStaminaEvidence(
 	        { longExhausted: ['1d'] },
 	        { stamina1dLastRemaining: 0, stamina1dLastLimit: 20000000 },
 	        1000
-	      )),
-	      want: 'false'
-	    },
-	    {
-	      name: 'offline reconnect churn summary is explicit',
-	      got: offlineLeaveSummaryText('websocket reconnect churn', { reconnectChurn: { count: 3, windowMs: 10000 } }),
-		      want: '网络连接反复重连，退出等待重连'
-		    },
-
-	    {
-	      name: 'current websocket offline display beats stale pending combat detail',
-	      got: currentOfflineDisplayReasonForTest(
+	      )), 'false'),
+    checkCase('offline reconnect churn summary is explicit',
+      () => offlineLeaveSummaryText('websocket reconnect churn', { reconnectChurn: { count: 3, windowMs: 10000 } }),
+      '网络连接反复重连，退出等待重连'),
+    checkCase('current websocket offline display beats stale pending combat detail',
+      () => currentOfflineDisplayReasonForTest(
 	        'websocket offline',
 	        { unsafe: false },
 	        {
@@ -45482,12 +40999,9 @@ async function runSelfTest() {
 	        {
 	          displayReason: '与lockcc战斗，血量59，对方血量100，差距41，距离145米，提前劣势退出，等待退出确认，未退出会继续补发'
 	        }
-	      ),
-	      want: '网络连接离线，退出等待重连'
-	    },
-	    {
-	      name: 'fresh websocket offline pending display keeps confirmation suffix',
-	      got: currentOfflineDisplayReasonForTest(
+	      ), '网络连接离线，退出等待重连'),
+    checkCase('fresh websocket offline pending display keeps confirmation suffix',
+      () => currentOfflineDisplayReasonForTest(
 	        'websocket offline',
 	        { unsafe: false },
 	        {
@@ -45496,32 +41010,21 @@ async function runSelfTest() {
 	          displayReason: '网络连接离线，退出等待重连，等待退出确认，未退出会继续补发'
 	        },
 	        null
-	      ),
-	      want: '网络连接离线，退出等待重连，等待退出确认，未退出会继续补发'
-	    },
-	    {
-	      name: 'offline sampling outage summary is explicit',
-	      got: offlineLeaveSummaryText('global sampling outage', { samplingOutage: { errorCount: 1 } }),
-	      want: '网络采样超时，按网络波动退出等待重连'
-	    },
-	    {
-	      name: 'offline combat tick gap summary is explicit',
-	      got: offlineLeaveSummaryText('combat tick gap', { combatTickGap: { tickGapMs: 37971 } }),
-	      want: '战斗主循环断档，按网络波动退出等待重连'
-	    },
-	    {
-	      name: 'login point safety entry summary is explicit',
-	      got: offlineLeaveSummaryText('login point safety gate', {
+	      ), '网络连接离线，退出等待重连，等待退出确认，未退出会继续补发'),
+    checkCase('offline sampling outage summary is explicit',
+      () => offlineLeaveSummaryText('global sampling outage', { samplingOutage: { errorCount: 1 } }),
+      '网络采样超时，按网络波动退出等待重连'),
+    checkCase('offline combat tick gap summary is explicit',
+      () => offlineLeaveSummaryText('combat tick gap', { combatTickGap: { tickGapMs: 37971 } }), '战斗主循环断档，按网络波动退出等待重连'),
+    checkCase('login point safety entry summary is explicit',
+      () => offlineLeaveSummaryText('login point safety gate', {
 	        loginPointSafetyGate: {
 	          reason: 'login-point-safety',
 		          loginPointSafety: { streak: 0, required: 3 }
 	        }
-	      }),
-	      want: '登录点安全快照未满足，退出等待安全重连'
-	    },
-	    {
-	      name: 'combat sampling outage triggers offline leave gate',
-	      got: globalSamplingOutageOfflineStateForTest({
+	      }), '登录点安全快照未满足，退出等待安全重连'),
+    checkCase('combat sampling outage triggers offline leave gate',
+      () => globalSamplingOutageOfflineStateForTest({
 	        nowMs: 10000,
 	        decision: { combat: true, reason: 'combat-pressure-close' },
 	        outage: {
@@ -45532,12 +41035,9 @@ async function runSelfTest() {
 	          snapshotTimedOut: true,
 	          minimapTimedOut: true
 	        }
-	      })?.reason,
-	      want: 'global sampling outage'
-	    },
-	    {
-	      name: 'non-combat sampling outage does not trigger by default',
-	      got: globalSamplingOutageOfflineStateForTest({
+	      })?.reason, 'global sampling outage'),
+    checkCase('non-combat sampling outage does not trigger by default',
+      () => globalSamplingOutageOfflineStateForTest({
 	        nowMs: 10000,
 	        decision: { kind: 'coin', reason: 'best-opportunity-coin' },
 	        outage: {
@@ -45548,33 +41048,24 @@ async function runSelfTest() {
 	          snapshotTimedOut: true,
 	          minimapTimedOut: true
 	        }
-	      })?.reason || 'none',
-	      want: 'none'
-	    },
-	    {
-	      name: 'combat tick gap triggers offline leave gate',
-	      got: combatTickGapOfflineStateForTest({
+	      })?.reason || 'none', 'none'),
+    checkCase('combat tick gap triggers offline leave gate',
+      () => combatTickGapOfflineStateForTest({
 	        nowMs: 48000,
 	        previousTickAt: 10000,
 	        previousCombatActive: true,
 	        decision: { combat: true, reason: 'combat-tangent-dodge' },
 	        lastCombatFrameAt: 10000
-	      })?.reason,
-	      want: 'combat tick gap'
-	    },
-	    {
-	      name: 'non-combat tick gap does not trigger by default',
-	      got: combatTickGapOfflineStateForTest({
+	      })?.reason, 'combat tick gap'),
+    checkCase('non-combat tick gap does not trigger by default',
+      () => combatTickGapOfflineStateForTest({
 	        nowMs: 48000,
 	        previousTickAt: 10000,
 	        decision: { kind: 'coin', reason: 'best-opportunity-coin' },
 	        lastCombatFrameAt: 10000
-	      })?.reason || 'none',
-	      want: 'none'
-	    },
-	    {
-	      name: 'recent combat frame gap alone does not leave during coin route',
-	      got: (() => {
+	      })?.reason || 'none', 'none'),
+    checkCase('recent combat frame gap alone does not leave during coin route',
+      () => {
 	        const state = combatTickGapOfflineStateForTest({
 	          nowMs: 16000,
 	          previousTickAt: 15880,
@@ -45583,12 +41074,9 @@ async function runSelfTest() {
 	          lastCombatFrameAt: 10000
 	        });
 	        return (state?.reason || 'none') + '|' + (state?.diagnosis || '') + '|' + Boolean(state?.recentCombatFrameContext);
-	      })(),
-	      want: 'none||false'
-	    },
-	    {
-	      name: 'combat frame gap with active tick records gating diagnosis',
-	      got: (() => {
+	      }, 'none||false'),
+    checkCase('combat frame gap with active tick records gating diagnosis',
+      () => {
 	        const state = combatTickGapOfflineStateForTest({
 	          nowMs: 48000,
 	          previousTickAt: 47880,
@@ -45598,12 +41086,9 @@ async function runSelfTest() {
 	          lastCombatFrameAt: 10000
 	        });
 	        return (state?.reason || 'none') + '|' + (state?.diagnosis || '') + '|' + (state?.likelyCause || '');
-	      })(),
-	      want: 'combat tick gap|combat-log-gap-with-active-tick|combat-state-or-log-gating-gap'
-	    },
-	    {
-	      name: 'combat log post-buffer frame gap alone does not exit after combat target switch',
-	      got: (() => {
+	      }, 'combat tick gap|combat-log-gap-with-active-tick|combat-state-or-log-gating-gap'),
+    checkCase('combat log post-buffer frame gap alone does not exit after combat target switch',
+      () => {
 	        const state = combatTickGapOfflineStateForTest({
 	          nowMs: 48000,
 	          previousTickAt: 47880,
@@ -45618,12 +41103,9 @@ async function runSelfTest() {
 	          lastBuiltFrameAt: 47920
 	        });
 	        return (state?.reason || 'none') + '|' + (state?.diagnosis || '') + '|' + Boolean(state?.combatLogActive);
-	      })(),
-	      want: 'none||false'
-	    },
-	    {
-	      name: 'combat tick reentry gap records stuck async diagnosis',
-	      got: (() => {
+	      }, 'none||false'),
+    checkCase('combat tick reentry gap records stuck async diagnosis',
+      () => {
 	        const state = combatTickGapOfflineStateForTest({
 	          nowMs: 48000,
 	          previousTickAt: 42000,
@@ -45636,17 +41118,11 @@ async function runSelfTest() {
 	          lastCombatFrameAt: 47800
 	        });
 	        return (state?.reason || 'none') + '|' + (state?.diagnosis || '') + '|' + (state?.likelyCause || '');
-	      })(),
-	      want: 'combat tick gap|tick-reentry-gap|main-loop-stuck-or-awaiting-async'
-	    },
-	    {
-	      name: 'combat log exit summary ignores non-exit decisions',
-	      got: combatLogExitSummaryFromDecision({ kind: 'wait', reason: 'combat-spacing' }),
-	      want: null
-	    },
-	    {
-	      name: 'combat log exit summary keeps specific reason during leave cooldown',
-	      got: (() => {
+	      }, 'combat tick gap|tick-reentry-gap|main-loop-stuck-or-awaiting-async'),
+    checkCase('combat log exit summary ignores non-exit decisions',
+      () => combatLogExitSummaryFromDecision({ kind: 'wait', reason: 'combat-spacing' }), null),
+    checkCase('combat log exit summary keeps specific reason during leave cooldown',
+      () => {
 	        const exit = combatLogExitSummaryFromDecision({
 	          kind: 'wait',
 	          reason: 'combat-leave-retry',
@@ -45663,12 +41139,9 @@ async function runSelfTest() {
 	          exit?.summary,
 	          String(exit?.attempted)
 	        ].join('|');
-	      })(),
-	      want: 'combat-leave-retry|leave retry cooldown|false'
-	    },
-	    {
-	      name: 'combat log exit summary treats control outage reasons as exitish without leave detail',
-	      got: (() => {
+	      }, 'combat-leave-retry|leave retry cooldown|false'),
+    checkCase('combat log exit summary treats control outage reasons as exitish without leave detail',
+      () => {
 	        const combatGap = combatLogExitSummaryFromDecision({
 	          kind: 'wait',
 	          reason: 'control-combat-tick-gap',
@@ -45685,12 +41158,9 @@ async function runSelfTest() {
 	          sampling?.reason,
 	          sampling?.summary
 	        ].join('|');
-	      })(),
-	      want: 'control-combat-tick-gap|combat gap pending|control-global-sampling-outage|sampling outage pending'
-	    },
-	    {
-	      name: 'combat log exit summary prefers canonical combat leave reason',
-	      got: (() => {
+	      }, 'control-combat-tick-gap|combat gap pending|control-global-sampling-outage|sampling outage pending'),
+    checkCase('combat log exit summary prefers canonical combat leave reason',
+      () => {
 	        const exit = combatLogExitSummaryFromDecision({
 	          kind: 'leave',
 	          reason: 'combat-low-hp-leave',
@@ -45706,12 +41176,9 @@ async function runSelfTest() {
 	          exit?.summary,
 	          String(exit?.attempted)
 	        ].join('|');
-	      })(),
-	      want: 'combat-low-hp-leave|low hp normalized leave|true'
-	    },
-    {
-      name: 'combat log exit summary covers pending exit decisions',
-      got: (() => {
+	      }, 'combat-low-hp-leave|low hp normalized leave|true'),
+    checkCase('combat log exit summary covers pending exit decisions',
+      () => {
         const exit = combatLogExitSummaryFromDecision({
 	          kind: 'attack',
 	          reason: 'combat-stamina-conserve',
@@ -45728,13 +41195,9 @@ async function runSelfTest() {
 	          exit?.displayReason,
 	          exit?.error
 	        ].join('|');
-      })(),
-      want: 'pending-exit-active|pending hostile exit|pending hostile exit wait|retry later'
-    },
-
-    {
-      name: 'leave success requests refresh before confirmation',
-      got: (() => {
+      }, 'pending-exit-active|pending hostile exit|pending hostile exit wait|retry later'),
+    checkCase('leave success requests refresh before confirmation',
+      () => {
         const leaveSucceeded = true;
         const reloadSatisfied = false;
         const state = { known: true, alive: false };
@@ -45742,12 +41205,9 @@ async function runSelfTest() {
           ? 'request-refresh'
           : (state.known && !state.alive ? 'confirm' : 'retry');
         return [next, String(reloadSatisfied)].join('|');
-      })(),
-      want: 'request-refresh|false'
-    },
-    {
-      name: 'restored leave success pending exit marks reload confirmation',
-      got: (() => {
+      }, 'request-refresh|false'),
+    checkCase('restored leave success pending exit marks reload confirmation',
+      () => {
         const raw = {
           required: true,
           requestedAt: 123000,
@@ -45758,36 +41218,27 @@ async function runSelfTest() {
         const restoredAfterReload = Boolean(raw.restoredAfterReload || (markReloaded && raw.requestedAt));
         const reloadedAt = restoredAfterReload && raw.requestedAt && !raw.reloadedAt ? 124000 : raw.reloadedAt;
         return [String(restoredAfterReload), String(reloadedAt > raw.requestedAt)].join('|');
-      })(),
-      want: 'true|true'
-    },
-    {
-      name: 'refreshed leave success still online retries original pending exit',
-      got: (() => {
+      }, 'true|true'),
+    checkCase('refreshed leave success still online retries original pending exit',
+      () => {
         const reloadSatisfied = true;
         const state = { known: true, alive: true };
         const next = reloadSatisfied && state.known && state.alive
           ? 'schedule-retry'
           : 'confirm';
         return next;
-      })(),
-      want: 'schedule-retry'
-    },
-    {
-      name: 'refreshed leave success offline confirms exit',
-      got: (() => {
+      }, 'schedule-retry'),
+    checkCase('refreshed leave success offline confirms exit',
+      () => {
         const reloadSatisfied = true;
         const state = { known: true, alive: false };
         const next = reloadSatisfied && state.known && !state.alive
           ? 'confirm'
           : 'retry';
         return next;
-      })(),
-      want: 'confirm'
-    },
-    {
-      name: 'live session mismatch takeover uses explicit bypass state',
-      got: (() => {
+      }, 'confirm'),
+    checkCase('live session mismatch takeover uses explicit bypass state',
+      () => {
         const allowsLogin = gate => Boolean(gate?.satisfied || (gate?.liveSessionTakeoverBypass && gate?.pointSafety?.satisfied));
         const status = {
           satisfied: false,
@@ -45814,12 +41265,9 @@ async function runSelfTest() {
           String(Boolean(bypassed.pointSafety?.satisfied)),
           String(allowsLogin(bypassed))
         ].join('|');
-      })(),
-      want: 'false|session-mismatch-recovery|true|live-session-mismatch-takeover|false|false'
-    },
-    {
-      name: 'live session mismatch takeover bypass still requires login point safety',
-      got: (() => {
+      }, 'false|session-mismatch-recovery|true|live-session-mismatch-takeover|false|false'),
+    checkCase('live session mismatch takeover bypass still requires login point safety',
+      () => {
         const allowsLogin = gate => Boolean(gate?.satisfied || (gate?.liveSessionTakeoverBypass && gate?.pointSafety?.satisfied));
         return [
           allowsLogin({
@@ -45844,12 +41292,9 @@ async function runSelfTest() {
 	            pointSafety: { satisfied: true, streak: 3, required: 3 }
           })
         ].map(String).join('|');
-      })(),
-      want: 'false|true|true'
-    },
-    {
-      name: 'live session mismatch takeover waits for one controlled refresh',
-      got: (() => {
+      }, 'false|true|true'),
+    checkCase('live session mismatch takeover waits for one controlled refresh',
+      () => {
         const matches = (state, userId) => Boolean(state?.reason === 'session-mismatch-recovery' && Number(state.userId || 0) === userId);
         const pageReloadedAfter = (state, pageTimeOrigin) => Boolean(state?.requestedAt && pageTimeOrigin >= state.requestedAt - 500);
         const next = (state, userId, pageTimeOrigin) => {
@@ -45862,12 +41307,9 @@ async function runSelfTest() {
           next({ reason: 'session-mismatch-recovery', userId: 28886, requestedAt: 120000 }, 28886, 121000),
           next({ reason: 'session-mismatch-recovery', userId: 1, requestedAt: 120000 }, 28886, 121000)
         ].join('|');
-      })(),
-      want: 'refresh|refresh|takeover|refresh'
-    },
-    {
-      name: 'snapshot self can prove live session mismatch takeover evidence',
-      got: (() => {
+      }, 'refresh|refresh|takeover|refresh'),
+    checkCase('snapshot self can prove live session mismatch takeover evidence',
+      () => {
         const nativeWsOpenOrConnecting = false;
         const snapshotSelf = {
           known: true,
@@ -45885,13 +41327,9 @@ async function runSelfTest() {
           String(snapshotSelf.fresh),
           String(snapshotSelf.present)
         ].join('|');
-      })(),
-      want: 'true|0|true|true'
-    },
-
-    {
-      name: 'post-exit session mismatch blocks live takeover bypass',
-      got: (() => {
+      }, 'true|0|true|true'),
+    checkCase('post-exit session mismatch blocks live takeover bypass',
+      () => {
         const blockedBy = [];
         const state = {
           pendingExit: true,
@@ -45917,23 +41355,17 @@ async function runSelfTest() {
           String(takeover.blockedBy.includes('ws-offlineish')),
           String(takeover.allowed)
         ].join('|');
-      })(),
-      want: 'true|true|true|true|true|false'
-    },
-    {
-      name: 'login-point safety gate is pre-login only',
-      got: (() => {
+      }, 'true|true|true|true|true|false'),
+    checkCase('login-point safety gate is pre-login only',
+      () => {
         const postLoginHasSelf = true;
 	        const pointSafety = { hasPoint: true, satisfied: false, streak: 0, required: 3 };
         const preLoginBlock = pointSafety.hasPoint && !pointSafety.satisfied ? 'login-point-safety' : '';
         const postLoginBlock = postLoginHasSelf ? '' : preLoginBlock;
         return [preLoginBlock, postLoginBlock].join('|');
-      })(),
-      want: 'login-point-safety|'
-    },
-    {
-      name: 'login-point safety radius uses 170m healthy and 300m unhealthy bands',
-      got: (() => {
+      }, 'login-point-safety|'),
+    checkCase('login-point safety radius uses 170m healthy and 300m unhealthy bands',
+      () => {
         const radiusFor = hp => {
           const lowHpRadius = 30000;
           const healthyRadius = 17000;
@@ -45946,12 +41378,9 @@ async function runSelfTest() {
           radiusFor(79),
           radiusFor(null)
         ].join('|');
-      })(),
-      want: '17000|30000|30000'
-    },
-    {
-      name: 'bootstrap login-point gate blocks fallback relogin only after a learned point',
-      got: (() => {
+      }, '17000|30000|30000'),
+    checkCase('bootstrap login-point gate blocks fallback relogin only after a learned point',
+      () => {
         const block = point => {
 	          const required = Math.max(0, Math.round(Number(point.required ?? 3) || 3));
           const hasPoint = Boolean(point.hasPoint);
@@ -45968,24 +41397,17 @@ async function runSelfTest() {
 	          block({ hasPoint: true, missingPoint: false, streak: 0, required: 3 }),
 	          block({ hasPoint: true, missingPoint: false, streak: 3, required: 3 })
         ].join('|');
-      })(),
-      want: '|login-point-missing|login-point-safety|'
-    },
-
-    {
-      name: 'local exit confirmation must not accept active session mismatch',
-      got: (() => {
+      }, '|login-point-missing|login-point-safety|'),
+    checkCase('local exit confirmation must not accept active session mismatch',
+      () => {
         const tokenCleared = true;
         const chatLeftUser = true;
         const ownEntityDisappeared = true;
         const sessionMismatch = true;
         return String(tokenCleared && chatLeftUser && ownEntityDisappeared && !sessionMismatch);
-      })(),
-      want: 'false'
-    },
-    {
-      name: 'combat log exit summary includes safe offline relogin marker',
-      got: (() => {
+      }, 'false'),
+    checkCase('combat log exit summary includes safe offline relogin marker',
+      () => {
         const exit = combatLogExitSummaryFromDecision({
 	          kind: 'wait',
 	          reason: 'offline-leave',
@@ -46001,12 +41423,9 @@ async function runSelfTest() {
 	          String(exit?.safeReloginAllowed),
 	          String(exit?.offlineSafety?.unsafe)
 	        ].join('|');
-	      })(),
-	      want: 'websocket offline|true|false'
-	    },
-	    {
-	      name: 'combat log exit summary includes pending unsafe suppress',
-	      got: (() => {
+	      }, 'websocket offline|true|false'),
+    checkCase('combat log exit summary includes pending unsafe suppress',
+      () => {
 	        const exit = combatLogExitSummaryFromDecision({
 	          kind: 'leave',
 	          reason: 'combat-hp-disadvantage-leave',
@@ -46031,12 +41450,9 @@ async function runSelfTest() {
 	          exit?.pendingLoginSuppressHpDelayMs,
 	          exit?.pendingLoginSuppressHp?.hp
 	        ].join('|');
-	      })(),
-	      want: 'combat-hp-disadvantage-leave|HP disadvantage|true|pending unsafe hostile exit|60000|60000|90000|45'
-	    },
-	    {
-	      name: 'combat log exit summary includes confirmed longer hold',
-	      got: (() => {
+	      }, 'combat-hp-disadvantage-leave|HP disadvantage|true|pending unsafe hostile exit|60000|60000|90000|45'),
+    checkCase('combat log exit summary includes confirmed longer hold',
+      () => {
 	        const exit = combatLogExitSummaryFromDecision({
 	          kind: 'wait',
 	          reason: 'enemy-leave-wait',
@@ -46055,12 +41471,9 @@ async function runSelfTest() {
 	          exit?.holdRemainingMs,
 	          exit?.reloginDelayMs
 	        ].join('|');
-	      })(),
-	      want: 'enemy-leave-wait|hostile hold|123456789|599000|600000'
-	    },
-	    {
-	      name: 'combat log exit summary falls back to decision hold fields',
-	      got: (() => {
+	      }, 'enemy-leave-wait|hostile hold|123456789|599000|600000'),
+    checkCase('combat log exit summary falls back to decision hold fields',
+      () => {
 	        const exit = combatLogExitSummaryFromDecision({
 	          kind: 'wait',
 	          reason: 'offline-leave-wait',
@@ -46075,12 +41488,9 @@ async function runSelfTest() {
 	          exit?.holdRemainingMs,
 	          exit?.reloginDelayMs
 	        ].join('|');
-	      })(),
-	      want: 'offline-leave-wait|offline hold active|61000|120000'
-	    },
-	    {
-	      name: 'browserless easy-kill tracker confirms kills and clears failed rematches after grace',
-	      got: (() => {
+	      }, 'offline-leave-wait|offline hold active|61000|120000'),
+    checkCase('browserless easy-kill tracker confirms kills and clears failed rematches after grace',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-tracker-'));
 	        try {
 	          const file = path.join(dir, 'easy-kill-players.json');
@@ -46108,12 +41518,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: 'true|1|runner|8|1|1|0'
-	    },
-	    {
-	      name: 'browserless easy-kill tracker clears pending failure when target reappears alive',
-	      got: (() => {
+	      }, 'true|1|runner|8|1|1|0'),
+    checkCase('browserless easy-kill tracker clears pending failure when target reappears alive',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-reappear-'));
 	        const events = [];
 	        try {
@@ -46143,12 +41550,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: '8|1|target-reappeared-alive|0|0|2|engagement-pending-cleared'
-	    },
-	    {
-	      name: 'browserless easy-kill tracker accepts manual entries capped at the max score',
-	      got: (() => {
+	      }, '8|1|target-reappeared-alive|0|0|2|engagement-pending-cleared'),
+    checkCase('browserless easy-kill tracker accepts manual entries capped at the max score',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-manual-'));
 	        try {
 	          const file = path.join(dir, 'easy-kill-players.json');
@@ -46177,12 +41581,10 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: 'true|true|3|10|false|missing-user-id|false|invalid-score|false|3|2|ex-whitelist|3|3|dynamic-whitelist-remove'
-	    },
-	    {
-	      name: 'browserless easy-kill tracker keeps user id while refreshing the latest observed name',
-	      got: (() => {
+	      },
+      'true|true|3|10|false|missing-user-id|false|invalid-score|false|3|2|ex-whitelist|3|3|dynamic-whitelist-remove'),
+    checkCase('browserless easy-kill tracker keeps user id while refreshing the latest observed name',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-name-'));
 	        try {
 	          const file = path.join(dir, 'easy-kill-players.json');
@@ -46234,12 +41636,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: '1|1|0|0|1|8|new-session-name|1970-01-01T00:00:05.000Z|6|1970-01-01T00:00:05.000Z|8|new-session-name'
-	    },
-	    {
-	      name: 'browserless easy-kill tracker immediately persists legacy kill counts as capped scores',
-	      got: (() => {
+	      }, '1|1|0|0|1|8|new-session-name|1970-01-01T00:00:05.000Z|6|1970-01-01T00:00:05.000Z|8|new-session-name'),
+    checkCase('browserless easy-kill tracker immediately persists legacy kill counts as capped scores',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-migrate-'));
 	        try {
 	          const file = path.join(dir, 'easy-kill-players.json');
@@ -46264,12 +41663,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: '5|2|8|9:8,8:2'
-	    },
-	    {
-	      name: 'browserless easy-kill tracker decays every score at UTC+8 midnight and removes zeroes',
-	      got: (() => {
+	      }, '5|2|8|9:8,8:2'),
+    checkCase('browserless easy-kill tracker decays every score at UTC+8 midnight and removes zeroes',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-daily-decay-'));
 	        let nowMs = Date.parse('2026-07-20T15:59:59.000Z');
 	        const events = [];
@@ -46302,12 +41698,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: '10:3,8:1,9:2|2026-07-21|10:2,9:1|true|3|true'
-	    },
-	    {
-	      name: 'browserless easy-kill tracker accumulates kills and rejects repeated failure during cooldown',
-	      got: (() => {
+	      }, '10:3,8:1,9:2|2026-07-21|10:2,9:1|true|3|true'),
+    checkCase('browserless easy-kill tracker accumulates kills and rejects repeated failure during cooldown',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-score-'));
 	        try {
 	          const tracker = createEasyKillPlayerTracker({ file: path.join(dir, 'easy-kill-players.json'), now: () => 0 });
@@ -46342,12 +41735,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: '2,4,6,8|8|4|7|7|1'
-	    },
-	    {
-	      name: 'browserless easy-kill tracker keeps score for technical and stamina combat interruptions',
-	      got: (() => {
+	      }, '2,4,6,8|8|4|7|7|1'),
+    checkCase('browserless easy-kill tracker keeps score for technical and stamina combat interruptions',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-neutral-'));
 	        const events = [];
 	        try {
@@ -46381,12 +41771,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: '10:2,8:2,9:2|3|true'
-	    },
-	    {
-	      name: 'browserless easy-kill tracker awards score from self hp tiers and keeps low-hp kills awarding',
-	      got: (() => {
+	      }, '10:2,8:2,9:2|3|true'),
+    checkCase('browserless easy-kill tracker awards score from self hp tiers and keeps low-hp kills awarding',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-hp-score-'));
 	        const events = [];
 	        try {
@@ -46426,12 +41813,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: '10:1:1,11:3:1,8:3:1,9:3:2|3|1|1|true|engagement-last-self-hp'
-	    },
-	    {
-	      name: 'browserless daily damage tracker records stable player ids and resets on UTC+8 day change',
-	      got: (() => {
+	      }, '10:1:1,11:3:1,8:3:1,9:3:2|3|1|1|true|engagement-last-self-hp'),
+    checkCase('browserless daily damage tracker records stable player ids and resets on UTC+8 day change',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-daily-damage-'));
 	        const baseMs = Date.parse('2026-07-14T01:00:00.000Z');
 	        try {
@@ -46495,12 +41879,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: 'true|1|0|2|2026-07-14|1|8|new-session-attacker|2026-07-14T01:00:03.000Z|2|12|user:8|0'
-	    },
-	    {
-	      name: 'browserless dynamic whitelist excludes profit combat and avoidance candidates',
-	      got: (() => {
+	      }, 'true|1|0|2|2026-07-14|1|8|new-session-attacker|2026-07-14T01:00:03.000Z|2|12|user:8|0'),
+    checkCase('browserless dynamic whitelist excludes profit combat and avoidance candidates',
+      () => {
 	        const stateful = {
 	          recentInvulnerableThreats: {
 	            8: { id: '8', name: 'friendly', x: 5000, y: 0, lastSeenAt: 1, holdUntil: 1000 }
@@ -46531,12 +41912,9 @@ async function runSelfTest() {
 	          input.avoidanceThreats.length,
 	          Object.keys(stateful.recentInvulnerableThreats).length
 	        ].join('|');
-	      })(),
-	      want: 'true|0|0|0|0|0'
-	    },
-	    {
-		      name: 'browserless dynamic whitelist persists stable ids and removes members on manual request',
-		      got: (() => {
+	      }, 'true|0|0|0|0|0'),
+    checkCase('browserless dynamic whitelist persists stable ids and removes members on manual request',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-dynamic-whitelist-'));
 	        const file = path.join(dir, 'dynamic-whitelist.json');
 	        try {
@@ -46574,12 +41952,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-		      want: 'true|true|function|true|false|false|true|false|1|0|1|1|2'
-	    },
-	    {
-	      name: 'browserless dynamic whitelist defers likely crossfire but temporarily disables after over 10 HP in 60 seconds',
-      got: (() => {
+	      }, 'true|true|function|true|false|false|true|false|1|0|1|1|2'),
+    checkCase('browserless dynamic whitelist defers likely crossfire but temporarily disables after over 10 HP in 60 seconds',
+      () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-dynamic-whitelist-crossfire-'));
         const file = path.join(dir, 'dynamic-whitelist.json');
         try {
@@ -46620,12 +41995,9 @@ async function runSelfTest() {
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
-      })(),
-	      want: '1|13892|1|1.5|true|6|false|true|damage-over-10-in-60s|12|1|0|1'
-    },
-    {
-      name: 'browserless dynamic whitelist damage threshold is strict and rolling',
-      got: (() => {
+      }, '1|13892|1|1.5|true|6|false|true|damage-over-10-in-60s|12|1|0|1'),
+    checkCase('browserless dynamic whitelist damage threshold is strict and rolling',
+      () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-dynamic-whitelist-rolling-damage-'));
         const file = path.join(dir, 'dynamic-whitelist.json');
         try {
@@ -46656,12 +42028,9 @@ async function runSelfTest() {
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
-      })(),
-      want: 'true|false|10|1|true|11'
-    },
-    {
-	      name: 'browserless dynamic whitelist temporarily disables on first damage without a qualifying crossfire bystander',
-      got: (() => {
+      }, 'true|false|10|1|true|11'),
+    checkCase('browserless dynamic whitelist temporarily disables on first damage without a qualifying crossfire bystander',
+      () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-dynamic-whitelist-direct-fire-'));
         const file = path.join(dir, 'dynamic-whitelist.json');
         try {
@@ -46690,12 +42059,9 @@ async function runSelfTest() {
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
-      })(),
-	      want: 'true|false|damaged-self-no-crossfire|false|1|0|1'
-	    },
-	    {
-	      name: 'browserless dynamic whitelist restores every temporary battle disable on all combat termination paths',
-	      got: (() => {
+      }, 'true|false|damaged-self-no-crossfire|false|1|0|1'),
+    checkCase('browserless dynamic whitelist restores every temporary battle disable on all combat termination paths',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-dynamic-whitelist-battle-end-'));
 	        try {
 	          const baseState = () => ({
@@ -46759,8 +42125,8 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: [
+	      },
+      [
 	        '0:0:target-dead:true:1:1',
 	        '0:0:self-dead:true:1:1',
 	        '0:0:target-left-realtime:true:1:1',
@@ -46769,11 +42135,9 @@ async function runSelfTest() {
 	        '0:0:combat-state-ended:true:1:1',
 	        '0:0:combat-state-ended:true:1:1',
 	        '0:0:websocket-closed:true:1:1'
-	      ].join('|')
-	    },
-    {
-      name: 'browserless easy-kill daily damage revokes trust without inventing current exchange loss',
-      got: (() => {
+	      ].join('|')),
+    checkCase('browserless easy-kill daily damage revokes trust without inventing current exchange loss',
+      () => {
 	        const state = {
 	          userId: 7,
 	          realtime: {
@@ -46807,12 +42171,9 @@ async function runSelfTest() {
 	          damaged.action.combatExit?.rule,
 	          damaged.combat.target?.easyKillThreatExempt
 	        ].join('|');
-	      })(),
-	      want: 'recover|wait-for-full-stamina-and-hp|true|true|wait-for-full-stamina-and-hp||false'
-	    },
-	    {
-	      name: 'browserless invulnerable easy-kill firing is dodge-only before damage',
-	      got: (() => {
+	      }, 'recover|wait-for-full-stamina-and-hp|true|true|wait-for-full-stamina-and-hp||false'),
+    checkCase('browserless invulnerable easy-kill firing is dodge-only before damage',
+      () => {
 	        const state = {
 	          userId: 7,
 	          realtime: {
@@ -46845,16 +42206,10 @@ async function runSelfTest() {
 	          damaged.action.reason,
 	          damaged.profit.easyKill.trustedVisibleCount
 	        ].join('|');
-	      })(),
-	      want: 'combat-live|combat-live-realtime|1|flee|avoid-invulnerable-target|0'
-	    },
-	    {
-	      name: 'browserless login safety ignores undamaging easy-kill players and restores damage actors',
-	      got: (() => {
-	        const payload = {
-	          type: 'snapshot',
-	          tick: 10,
-	          entities: [{
+	      }, 'combat-live|combat-live-realtime|1|flee|avoid-invulnerable-target|0'),
+    checkCase('browserless login safety ignores undamaging easy-kill players and restores damage actors',
+      () => {
+	        const payload = testSnapshot(10, [{
 	            user_id: 8,
 	            name: 'xuanze00',
 	            x: 1000,
@@ -46863,11 +42218,7 @@ async function runSelfTest() {
 	            current_join_mode: 'Active',
 	            stamina_5s_remaining_milli: 5000,
 	            stamina_5s_limit_milli: 10000
-	          }],
-	          bullets: [],
-	          coin_drops: [],
-	          messages: []
-	        };
+	          }]);
 	        const options = {
 	          userId: 7,
 	          loginPoint: { x: 0, y: 0, hp: 79 },
@@ -46894,12 +42245,9 @@ async function runSelfTest() {
 	          compact.loginPointSafety.detail.nearestDangerous === null,
 	          compact.loginPointSafety.detail.nearestTrustedEasyKill?.userId
 	        ].join('|');
-	      })(),
-	      want: 'safe|true|1|damage-actor-near-login-point|false|8|true|8'
-	    },
-	    {
-	      name: 'browserless realtime damage observation promotes easy-kill player before the next decision',
-	      got: (() => {
+	      }, 'safe|true|1|damage-actor-near-login-point|false|8|true|8'),
+    checkCase('browserless realtime damage observation promotes easy-kill player before the next decision',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-damage-promotion-'));
 	        const baseMs = Date.parse('2026-07-14T01:00:00.000Z');
 	        try {
@@ -46947,12 +42295,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: 'recover|true|true|8|combat-hp-disadvantage-leave|true'
-	    },
-	    {
-	      name: 'browserless known easy active player competes as distance and shot-cost ROI profit',
-	      got: (() => {
+	      }, 'recover|true|true|8|combat-hp-disadvantage-leave|true'),
+    checkCase('browserless known easy active player competes as distance and shot-cost ROI profit',
+      () => {
 	        const state = {
 	          userId: 7,
 	          realtime: {
@@ -46983,12 +42328,9 @@ async function runSelfTest() {
 	          decision.profit.best?.staminaCost,
 	          browserlessOpportunityEnemyStaminaCost({ user_id: 8, active: true, hp: 30, distance: 30000 })
 	        ].join('|');
-	      })(),
-	      want: 'profit-candidate|seek-enemy|easy-kill-active-profit|true|50250|50250'
-	    },
-	    {
-      name: 'browserless easy-kill proactive seek range keeps score-one boundary and removes score-specific caps',
-	      got: (() => {
+	      }, 'profit-candidate|seek-enemy|easy-kill-active-profit|true|50250|50250'),
+    checkCase('browserless easy-kill proactive seek range keeps score-one boundary and removes score-specific caps',
+      () => {
 	        const decide = (score, distance) => buildBrowserlessDecision({
 	          userId: 7,
 	          realtime: {
@@ -47026,12 +42368,9 @@ async function runSelfTest() {
 	          score3Edge.action.kind,
 	          score3Edge.action.target?.easyKillSeekRangeCm ?? 'null'
 	        ].join('|');
-	      })(),
-      want: 'seek-enemy|1|50000||seek-enemy|null|out-of-range|seek-enemy|null'
-	    },
-	    {
-	      name: 'browserless active profit threshold uses effective reward and bounded exploration admission',
-	      got: (() => {
+	      }, 'seek-enemy|1|50000||seek-enemy|null|out-of-range|seek-enemy|null'),
+    checkCase('browserless active profit threshold uses effective reward and bounded exploration admission',
+      () => {
 	        const nowMs = Date.parse('2026-07-16T00:00:00.000Z');
 	        const stateFor = (coins = [], tick = 100) => ({
 	          userId: 7,
@@ -47098,12 +42437,9 @@ async function runSelfTest() {
 	          capped.reason,
 	          capped.profit.threshold.explorationAdmission === null
 	        ].join('|');
-	      })(),
-	      want: 'easy-kill-active-profit|false|true|2|true|10|better|true|dynamic-profit-threshold-wait|true'
-	    },
-	    {
-	      name: 'browserless controlled exploration persists approach budget across wait and missing frames and cleans terminal sessions',
-	      got: (() => {
+	      }, 'easy-kill-active-profit|false|true|2|true|10|better|true|dynamic-profit-threshold-wait|true'),
+    checkCase('browserless controlled exploration persists approach budget across wait and missing frames and cleans terminal sessions',
+      () => {
 	        const baseMs = Date.parse('2026-07-18T00:00:00.000Z');
 	        const options = {
 	          controlMode: 'profit-live',
@@ -47230,25 +42566,16 @@ async function runSelfTest() {
 	          stateful.explorationHistory.at(-1)?.shootingSpent,
 	          stateful.explorationHistory.at(-1)?.totalSpent
 	        ].join('|');
-	      })(),
-	      want: 'true|1000|no-profitable-candidate|true|true|self-kill-confirmed|previous-session-self-kill-confirmed|dynamic-profit-threshold-wait|estimated-approach-over-budget|false|dynamic-profit-threshold-wait|1|false|true|target-failed-or-suppressed|false|admitted|approach-progress|shot|terminated,settled|true|1000|1000|2000'
-	    },
-	    {
-	      name: 'browserless selected low-drop easy active target bypasses ordinary proactive combat gate',
-	      got: (() => {
+	      },
+      'true|1000|no-profitable-candidate|true|true|self-kill-confirmed|previous-session-self-kill-confirmed|dynamic-profit-threshold-wait|estimated-approach-over-budget|false|dynamic-profit-threshold-wait|1|false|true|target-failed-or-suppressed|false|admitted|approach-progress|shot|terminated,settled|true|1000|1000|2000'),
+    checkCase('browserless selected low-drop easy active target bypasses ordinary proactive combat gate',
+      () => {
 	        const decision = buildBrowserlessDecision({
 	          userId: 7,
-	          realtime: {
-	            tick: 100,
-	            frameAgeMs: 0,
-	            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
-	            entities: [
+	          realtime: testRealtime(100, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 }, [
 	              { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
 	              { entity_id: 2, user_id: 8, name: 'easy-low-drop', x: 5000, y: 0, vx: 20, hp: 30, current_join_mode: 'Active', drop: 2 }
-	            ],
-	            bullets: [],
-	            coinDrops: []
-	          },
+	            ]),
 	          fallback: { tick: 100, frameAgeMs: 0, entities: [], coinDrops: [], messages: [] }
 	        }, {}, {
 	          nowMs: 1000,
@@ -47258,25 +42585,15 @@ async function runSelfTest() {
 	          easyKillPlayers: [{ userId: 8, name: 'easy-low-drop' }]
 	        });
 	        return [decision.action.kind, decision.combat.target?.userId, decision.combat.target?.easyKillProfitTarget, decision.combat.actionEligible].join('|');
-	      })(),
-	      want: 'combat-live|8|true|true'
-	    },
-	    {
-	      name: 'browserless better coin ROI prevents low-drop easy active combat takeover',
-	      got: (() => {
+	      }, 'combat-live|8|true|true'),
+    checkCase('browserless better coin ROI prevents low-drop easy active combat takeover',
+      () => {
 	        const decision = buildBrowserlessDecision({
 	          userId: 7,
-	          realtime: {
-	            tick: 100,
-	            frameAgeMs: 0,
-	            self: { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
-	            entities: [
+	          realtime: testRealtime(100, { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 }, [
 	              { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 },
 	              { entity_id: 2, user_id: 8, name: 'easy-low-drop', x: 5000, y: 0, vx: 20, hp: 30, current_join_mode: 'Active', drop: 2 }
-	            ],
-	            bullets: [],
-	            coinDrops: [{ drop_id: 'better-coin', x: 1000, y: 0, amount: 5 }]
-	          },
+	            ], 0, [{ drop_id: 'better-coin', x: 1000, y: 0, amount: 5 }]),
 	          fallback: { tick: 100, frameAgeMs: 0, entities: [], coinDrops: [], messages: [] }
 	        }, {}, {
 	          nowMs: 1000,
@@ -47286,12 +42603,9 @@ async function runSelfTest() {
 	          easyKillPlayers: [{ userId: 8, name: 'easy-low-drop' }]
 	        });
 	        return [decision.action.target?.type, decision.action.target?.id, decision.combat.target === null, decision.profit.best?.type].join('|');
-	      })(),
-	      want: 'coin|better-coin|true|coin'
-	    },
-	    {
-	      name: 'browserless logs a visible easy-kill candidate below the top-five opportunity summary',
-	      got: (() => {
+	      }, 'coin|better-coin|true|coin'),
+    checkCase('browserless logs a visible easy-kill candidate below the top-five opportunity summary',
+      () => {
 	        const self = {
 	          entity_id: 1,
 	          user_id: 7,
@@ -47347,12 +42661,9 @@ async function runSelfTest() {
 	          diagnostic.expectedReward < diagnostic.drop,
 	          Buffer.byteLength(JSON.stringify(decision.profit.easyKill)) < 4096
 	        ].join('|');
-	      })(),
-	      want: 'colloq168|1|1|true|true|lower-score|false|true|true|true|true'
-	    },
-	    {
-	      name: 'browserless easy-kill candidate diagnostics stay bounded at eight rows',
-	      got: (() => {
+	      }, 'colloq168|1|1|true|true|lower-score|false|true|true|true|true'),
+    checkCase('browserless easy-kill candidate diagnostics stay bounded at eight rows',
+      () => {
 	        const self = { entity_id: 1, user_id: 7, x: 0, y: 0, hp: 100, max_hp: 100, stamina_5s_remaining_milli: 10000 };
 	        const targets = Array.from({ length: 10 }, (_, index) => ({
 	          entity_id: index + 2,
@@ -47368,7 +42679,7 @@ async function runSelfTest() {
 	        }));
 	        const decision = buildBrowserlessDecision({
 	          userId: 7,
-	          realtime: { tick: 100, frameAgeMs: 0, self, entities: [self, ...targets], bullets: [], coinDrops: [] },
+	          realtime: testRealtime(100, self, [self, ...targets]),
 	          fallback: { tick: 100, frameAgeMs: 0, entities: [], coinDrops: [], messages: [] }
 	        }, {}, {
 	          nowMs: 1000,
@@ -47384,12 +42695,9 @@ async function runSelfTest() {
 	          decision.profit.easyKill.candidates.some(item => item.finalSelected),
 	          Buffer.byteLength(JSON.stringify(decision.profit.easyKill.candidates)) < 4096
 	        ].join('|');
-	      })(),
-	      want: '10|8|2|true|true'
-	    },
-	    {
-	      name: 'browserless stable easy-kill choice beats a new raw competitor at combat handoff',
-	      got: (() => {
+	      }, '10|8|2|true|true'),
+    checkCase('browserless stable easy-kill choice beats a new raw competitor at combat handoff',
+      () => {
 	        const adapter = createBrowserlessDecisionAdapter({
 	          userId: 28886,
 	          controlMode: 'profit-live',
@@ -47448,12 +42756,9 @@ async function runSelfTest() {
 	          decision.combat.activeCombatOpportunity?.sameCombatTarget,
 	          decision.combat.activeCombatOpportunity?.blocked
 	        ].join('|');
-	      })(),
-	      want: 'combat-live|34711|34711|34711|stable-choice|true|false'
-	    },
-	    {
-	      name: 'browserless engaged easy-kill target survives a stationary realtime frame',
-	      got: (() => {
+	      }, 'combat-live|34711|34711|34711|stable-choice|true|false'),
+    checkCase('browserless engaged easy-kill target survives a stationary realtime frame',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-stationary-engagement-'));
 	        try {
 	          const tracker = createEasyKillPlayerTracker({ file: path.join(dir, 'easy-kill-players.json'), now: () => 0 });
@@ -47509,12 +42814,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: 'combat-live|combat-live|engaged|true|0|true'
-	    },
-	    {
-	      name: 'browserless same-target easy-kill approach keeps the active engagement open',
-	      got: (() => {
+	      }, 'combat-live|combat-live|engaged|true|0|true'),
+    checkCase('browserless same-target easy-kill approach keeps the active engagement open',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-approach-continuation-'));
 	        try {
 	          const tracker = createEasyKillPlayerTracker({ file: path.join(dir, 'easy-kill-players.json'), now: () => 0 });
@@ -47548,12 +42850,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: 'seek-enemy|34711|0|true'
-	    },
-	    {
-	      name: 'browserless post-kill wait preserves a different visible easy-kill engagement',
-	      got: (() => {
+	      }, 'seek-enemy|34711|0|true'),
+    checkCase('browserless post-kill wait preserves a different visible easy-kill engagement',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-settlement-preempt-'));
 	        try {
 	          const tracker = createEasyKillPlayerTracker({ file: path.join(dir, 'easy-kill-players.json'), now: () => 0 });
@@ -47579,11 +42878,7 @@ async function runSelfTest() {
 	            };
 	            return {
 	              userId: 28886,
-	              realtime: {
-	                tick,
-	                frameAgeMs: 0,
-	                self,
-	                entities: [
+	              realtime: testRealtime(tick, self, [
 	                  self,
 	                  {
 	                    entity_id: 2,
@@ -47599,10 +42894,7 @@ async function runSelfTest() {
 	                    stamina_5s_remaining_milli: 7312,
 	                    drop: 133
 	                  }
-	                ],
-	                bullets: [],
-	                coinDrops: []
-	              },
+	                ]),
 	              fallback: { tick, frameAgeMs: 0, entities: [], coinDrops: [], messages: [] }
 	            };
 	          };
@@ -47646,12 +42938,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: 'combat-live|combat-live|combat-live-realtime|2889|0|true|combat-live|2889|0|true'
-	    },
-	    {
-	      name: 'browserless worker planner handoff seeds realtime easy-kill control',
-	      got: () => (async () => {
+	      }, 'combat-live|combat-live|combat-live-realtime|2889|0|true|combat-live|2889|0|true'),
+    deferredCase('browserless worker planner handoff seeds realtime easy-kill control',
+      async () => {
 	        const options = {
 	          ...buildBrowserlessRuntimeDefaults({}),
 	          userId: 28886,
@@ -47693,12 +42982,9 @@ async function runSelfTest() {
 	        } finally {
 	          await worker.close();
 	        }
-	      })(),
-	      want: '34711|true|true|combat-live|34711'
-	    },
-	    {
-	      name: 'browserless combat metrics reset atomically without inventing execution counts',
-	      got: (() => {
+	      }, '34711|true|true|combat-live|34711'),
+    checkCase('browserless combat metrics reset atomically without inventing execution counts',
+      () => {
 	        const adapter = createBrowserlessDecisionAdapter({ userId: 28886 });
 	        adapter.patchState({
 	          combatMetrics: {
@@ -47737,12 +43023,9 @@ async function runSelfTest() {
 	            metrics.selfDamage === undefined,
 	            metrics.confirmedHits === undefined
 	          ].join('|');
-	        })(),
-	      want: '34711|xuanze00|5000|10|true|true|10|true|true|true'
-	    },
-	    {
-	      name: 'browserless action adapter approaches known easy active player without profit-layer firing',
-	      got: (() => {
+	        }, '34711|xuanze00|5000|10|true|true|10|true|true|true'),
+    checkCase('browserless action adapter approaches known easy active player without profit-layer firing',
+      () => {
 	        const commands = [];
 	        const adapter = createBrowserlessActionAdapter({
 	          now: () => 1000 + commands.length * 100,
@@ -47771,13 +43054,9 @@ async function runSelfTest() {
 	          }
 	        });
 	        return [result.kind, result.reason, result.easyKillApproach, commands.join(','), commands.includes('shoot')].join('|');
-	      })(),
-	      want: 'velocity|profit-easy-kill-seek|true|vel 1 0|false'
-
-	    },
-	    {
-	      name: 'browserless action adapter approaches ETA-qualified invulnerable easy active player without firing',
-	      got: (() => {
+	      }, 'velocity|profit-easy-kill-seek|true|vel 1 0|false'),
+    checkCase('browserless action adapter approaches ETA-qualified invulnerable easy active player without firing',
+      () => {
 	        const commands = [];
 	        const adapter = createBrowserlessActionAdapter({
 	          now: () => 1000 + commands.length * 100,
@@ -47823,12 +43102,9 @@ async function runSelfTest() {
 	          }
 	        });
 	        return [result.kind, result.reason, result.easyKillApproach, commands.join(','), commands.includes('shoot')].join('|');
-	      })(),
-	      want: 'velocity|profit-active-invulnerable-approach||vel 1 0|false'
-	    },
-	    {
-	      name: 'browserless action adapter preserves snapshot invulnerability when realtime easy active target omits protection fields',
-	      got: (() => {
+	      }, 'velocity|profit-active-invulnerable-approach||vel 1 0|false'),
+    checkCase('browserless action adapter preserves snapshot invulnerability when realtime easy active target omits protection fields',
+      () => {
 	        let t = 1000;
 	        const commands = [];
 	        const adapter = createBrowserlessActionAdapter({
@@ -47905,12 +43181,10 @@ async function runSelfTest() {
 	          releasedResult.target?.invulnerableMetadataAuthority,
 	          commands.includes('shoot')
 	        ].join('|');
-	      })(),
-      want: 'velocity|profit-active-invulnerable-separate|true|30000|snapshot|stop|profit-easy-kill-combat-handoff|false|0|realtime|false'
-	    },
-	    {
-	      name: 'browserless easy-kill approach stops after eight-second low-closing window',
-	      got: (() => {
+	      },
+      'velocity|profit-active-invulnerable-separate|true|30000|snapshot|stop|profit-easy-kill-combat-handoff|false|0|realtime|false'),
+    checkCase('browserless easy-kill approach stops after eight-second low-closing window',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-approach-'));
 	        try {
 	          const tracker = createEasyKillPlayerTracker({ file: path.join(dir, 'easy-kill-players.json'), now: () => 0 });
@@ -47950,12 +43224,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: 'easy-kill-active-profit|easy-kill-approach-no-progress|-500|1|true'
-	    },
-	    {
-	      name: 'browserless easy-kill approach removes target after realtime disappearance hold',
-	      got: (() => {
+	      }, 'easy-kill-active-profit|easy-kill-approach-no-progress|-500|1|true'),
+    checkCase('browserless easy-kill approach removes target after realtime disappearance hold',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-missing-'));
 	        try {
 	          const tracker = createEasyKillPlayerTracker({ file: path.join(dir, 'easy-kill-players.json'), now: () => 0 });
@@ -47996,12 +43267,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: 'true|easy-kill-approach-target-missing|1'
-	    },
-	    {
-	      name: 'browserless easy-kill combat exit without a shot still records failed engagement',
-	      got: (() => {
+	      }, 'true|easy-kill-approach-target-missing|1'),
+    checkCase('browserless easy-kill combat exit without a shot still records failed engagement',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-exit-'));
 	        try {
 	          const tracker = createEasyKillPlayerTracker({ file: path.join(dir, 'easy-kill-players.json'), now: () => 0 });
@@ -48035,12 +43303,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: 'combat-critical-hp-leave|8|0|1'
-	    },
-	    {
-	      name: 'browserless successful active combat shot plus kill evidence adds easy-kill player',
-	      got: (() => {
+	      }, 'combat-critical-hp-leave|8|0|1'),
+    checkCase('browserless successful active combat shot plus kill evidence adds easy-kill player',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-integration-'));
 	        try {
 	          const tracker = createEasyKillPlayerTracker({ file: path.join(dir, 'easy-kill-players.json'), now: () => 1000 });
@@ -48085,12 +43350,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: '1|8|new-easy|0'
-	    },
-	    {
-	      name: 'easy-kill tracker scores a competitor kill of our engaged target without crediting killCount',
-	      got: (() => {
+	      }, '1|8|new-easy|0'),
+    checkCase('easy-kill tracker scores a competitor kill of our engaged target without crediting killCount',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-observed-'));
 	        try {
 	          let nowMs = 1000;
@@ -48124,12 +43386,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: '1|true|99|0->3|0|1'
-	    },
-	    {
-	      name: 'easy-kill tracker still credits killCount for our own kill of the same engagement shape',
-	      got: (() => {
+	      }, '1|true|99|0->3|0|1'),
+    checkCase('easy-kill tracker still credits killCount for our own kill of the same engagement shape',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-self-kill-'));
 	        try {
 	          let nowMs = 1000;
@@ -48156,12 +43415,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: 'false|1|1'
-	    },
-	    {
-	      name: 'easy-kill pending-outcome pass leaves a settled competitor kill alone but still decrements an unresolved failure',
-	      got: (() => {
+	      }, 'false|1|1'),
+    checkCase('easy-kill pending-outcome pass leaves a settled competitor kill alone but still decrements an unresolved failure',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-settled-'));
 	        try {
 	          let nowMs = 1000;
@@ -48203,12 +43459,9 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: '1|9|true|3|1|0'
-	    },
-	    {
-	      name: 'easy-kill tracker ignores observed deaths without an engagement or older than the engagement start',
-	      got: (() => {
+	      }, '1|9|true|3|1|0'),
+    checkCase('easy-kill tracker ignores observed deaths without an engagement or older than the engagement start',
+      () => {
 	        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grasp-rat-easy-kill-unengaged-'));
 	        try {
 	          let nowMs = 1000;
@@ -48233,41 +43486,28 @@ async function runSelfTest() {
 	        } finally {
 	          fs.rmSync(dir, { recursive: true, force: true });
 	        }
-	      })(),
-	      want: '0|0|0|1'
-	    },
-	    {
-	      name: 'safeStringify handles bigint and circular references',
-		      got: (() => {
+	      }, '0|0|0|1'),
+    checkCase('safeStringify handles bigint and circular references',
+      () => {
 		        const value = { id: 7n };
 		        value.self = value;
 		        const text = safeStringify(value);
 		        return text.includes('"id":"7"') && text.includes('"self":"[Circular]"');
-		      })(),
-		      want: true
-		    },
-		    {
-		      name: 'safeJsonClone keeps JSON-safe bigint string output',
-		      got: safeJsonClone({ id: 9n })?.id,
-		      want: '9'
-		    },
-		    {
-		      name: 'combat log id sanitizer removes unsafe filename characters',
-		      got: sanitizeCombatLogIdPart(' A/B:中文 ', 'fallback') + '|' + sanitizeCombatLogIdPart('', 'fallback'),
-		      want: 'A_B|fallback'
-		    },
-		    {
-		      name: 'display format helpers keep compact Chinese labels',
-		      got: [
+		      }, true),
+    checkCase('safeJsonClone keeps JSON-safe bigint string output',
+      () => safeJsonClone({ id: 9n })?.id, '9'),
+    checkCase('combat log id sanitizer removes unsafe filename characters',
+      () => sanitizeCombatLogIdPart(' A/B:中文 ', 'fallback') + '|' + sanitizeCombatLogIdPart('', 'fallback'),
+      'A_B|fallback'),
+    checkCase('display format helpers keep compact Chinese labels',
+      () => [
 		        formatDistance(150),
 		        formatDistance(1200),
 		        formatDurationMs(3600000),
 		        actorLabel({ targetId: 42 }),
 		        hpDisplay(12.6)
-		      ].join('|'),
-		      want: '1.5米|12米|1小时|#42|13'
-		    }
-			  ];
+		      ].join('|'), '1.5米|12米|1小时|#42|13')
+  ];
   const selectedCases = caseNameFilter
     ? cases.filter(item => String(item.name || '').toLowerCase().includes(caseNameFilter))
     : cases;
