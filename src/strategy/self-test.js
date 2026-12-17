@@ -6997,6 +6997,41 @@ function runStrategyModuleSelfTests() {
       && builtRoute.routeKind === 'short'
   });
 
+  const tiedCoins = ['a', 'b', 'c', 'b', 'd'].map(drop_id => ({ drop_id, amount: 1, x: 1000, y: 0 }));
+  const visitedPrefixes = [];
+  const tiedRoute = buildCoinRouteFromAnchorCore(routeSelf, tiedCoins[0], tiedCoins, [], {
+    ...routeOptions,
+    beamWidth: 2,
+    minimumRouteCoins: 2,
+    maxPointsDense: 3,
+    routeEligible: ({ route }) => {
+      const prefix = route.map(coin => coin.drop_id).join('');
+      visitedPrefixes.push(prefix);
+      return prefix === 'acd';
+    }
+  });
+  results.push({
+    name: 'coin-route-stable-beam-checks-all-prefixes-and-deduplicates-visited-keys',
+    passed: visitedPrefixes.join(',') === 'ab,ac,ab,ad,abc,abd,acb,acb,acd'
+      && tiedRoute?.coinRoute?.ids.join('') === 'acd'
+  });
+
+  const prefixCosts = [];
+  const scalarRoute = buildCoinRouteFromAnchorCore(routeSelf, routeCoins[0], routeCoins, [], {
+    ...routeOptions,
+    minimumRouteCoins: 2,
+    beamWidth: 1,
+    routePrefixEligible: (value, cost) => {
+      prefixCosts.push(`${value}:${cost}`);
+      return value === 2 && cost === 3000;
+    }
+  });
+  results.push({
+    name: 'coin-route-scalar-threshold-can-select-a-prefix-outside-the-beam',
+    passed: prefixCosts.join(',') === '2:2000,2:3000,3:3000'
+      && scalarRoute?.coinRoute?.ids.join(',') === '1,3'
+  });
+
   const earlyLooseCoins = Array.from({ length: 10 }, (_, index) => ({
     drop_id: `early-${index + 1}`,
     amount: 1,

@@ -1195,7 +1195,7 @@ function entityDropKnown(entity) {
   ].some(value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)));
 }
 
-function observeDualTargetPrimary(stateful, primaryTargetId, visibleTarget, secondaryActive, options = {}) {
+function observeDualTargetPrimary(stateful, primaryTargetId, visibleTarget, secondaryActive, currentTick, options) {
   if (!stateful || typeof stateful !== 'object') return null;
   const id = String(primaryTargetId || '');
   if (!secondaryActive || !id) {
@@ -1203,7 +1203,7 @@ function observeDualTargetPrimary(stateful, primaryTargetId, visibleTarget, seco
     return null;
   }
   const nowMs = Number(options.nowMs || Date.now());
-  const tick = numberOrNull(options.currentTick);
+  const tick = numberOrNull(currentTick);
   const previous = stateful.primaryTargetObservation
     && String(stateful.primaryTargetObservation.targetId || '') === id
     ? stateful.primaryTargetObservation
@@ -6960,7 +6960,8 @@ function buildBrowserlessCombatDryRun(state = {}, options = {}) {
     primaryTargetId,
     primaryTargetVisible,
     secondaryTargetActive,
-    { ...options, currentTick: realtime.tick }
+    realtime.tick,
+    options
   );
   const primaryFireTarget = primaryTargetVisible ? {
     ...primaryTargetVisible,

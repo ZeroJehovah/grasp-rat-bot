@@ -328,7 +328,8 @@ function buildCoinRouteFromAnchorCore(self, anchor, candidates, activeThreats, o
   const anchorEffectiveValue = coinRouteValueCore(anchor, options);
   const initialState = {
     route: [anchor],
-    used: new Set([anchorKey]),
+    used: [anchorKey],
+    key: anchorKey,
     current: anchor,
     totalValue: anchorAmount,
     effectiveValue: anchorEffectiveValue,
@@ -338,7 +339,6 @@ function buildCoinRouteFromAnchorCore(self, anchor, candidates, activeThreats, o
   };
   let states = [initialState];
   let bestState = null;
-  let bestScore = -Infinity;
   const linkDistance = Math.max(0, Number(options.linkDistance || 0));
   const maxLinkDistance = Math.max(linkDistance, Number(options.maxLinkDistance || linkDistance || 0));
   const beamWidth = Math.max(1, Math.round(Number(options.beamWidth || 4)));
@@ -351,25 +351,34 @@ function buildCoinRouteFromAnchorCore(self, anchor, candidates, activeThreats, o
       ? Number(options.pointLimitForAnchor(anchor))
       : coinRoutePointLimitCore(anchor, candidates, options)
   );
-  const routeEligible = typeof options.routeEligible === 'function' ? options.routeEligible : () => true;
+  const routeEligible = typeof options.routeEligible === 'function' ? options.routeEligible : null;
+  const prefixEligible = typeof options.routePrefixEligible === 'function' ? options.routePrefixEligible : null;
   let bestEligibleState = null;
-  let bestEligibleScore = -Infinity;
   const stateSort = (a, b) => b.rankScore - a.rankScore
     || b.prefixScore - a.prefixScore
     || b.totalValue - a.totalValue
     || a.totalDistance - b.totalDistance;
-  const bestStateBeats = (state, score) => score > bestScore
-    || (score === bestScore && (!bestState
-      || Number(state.totalValue || 0) > Number(bestState.totalValue || 0)
-      || (Number(state.totalValue || 0) === Number(bestState.totalValue || 0)
-        && Number(state.totalDistance || Infinity) < Number(bestState.totalDistance || Infinity))));
+  // Keep equal ranks in encounter order, just like stable sort + slice.
+  // Wide experimental beams still use sort to avoid quadratic insertion.
+  const narrowBeam = beamWidth <= 16;
+  const beats = (state, best) => !best || state.prefixScore > best.prefixScore
+    || (state.prefixScore === best.prefixScore && (
+      Number(state.totalValue || 0) > Number(best.totalValue || 0)
+      || (Number(state.totalValue || 0) === Number(best.totalValue || 0)
+        && Number(state.totalDistance || Infinity) < Number(best.totalDistance || Infinity))));
+  // A scalar threshold needs no route array. Materialize it for a detailed
+  // callback, a survivor, or the winning prefix (which may be outside the beam).
+  function routeFor(state) {
+    if (!state.route) state.route = [...state.parentRoute, state.current];
+    return state.route;
+  }
 
   while (states.length && states[0].route.length < pointLimit) {
     const expanded = [];
     for (const state of states) {
       for (const coin of candidates || []) {
         const coinKey = routeKey(coin);
-        if (state.used.has(coinKey)) continue;
+        if (state.used.includes(coinKey)) continue;
         const routeLegDistance = dist(state.current, coin);
         if (!Number.isFinite(routeLegDistance) || routeLegDistance > maxLinkDistance) continue;
         if (!legClear(state.current, coin)) continue;
@@ -385,11 +394,11 @@ function buildCoinRouteFromAnchorCore(self, anchor, candidates, activeThreats, o
         const nextDistance = state.totalDistance + routeLegDistance;
         const prefixScore = valueScore(nextEffectiveValue, nextStaminaCost, options.coinOpportunityValue);
         if (!Number.isFinite(prefixScore)) continue;
-        const nextUsed = new Set(state.used);
-        nextUsed.add(coinKey);
         const nextState = {
-          route: state.route.concat([coin]),
-          used: nextUsed,
+          route: null,
+          parentRoute: state.route,
+          used: state.used,
+          key: coinKey,
           current: coin,
           totalValue: nextValue,
           effectiveValue: nextEffectiveValue,
@@ -398,42 +407,45 @@ function buildCoinRouteFromAnchorCore(self, anchor, candidates, activeThreats, o
           prefixScore,
           rankScore: prefixScore * linkPenalty
         };
-        expanded.push(nextState);
-        if (nextState.route.length >= minimumRouteCoins && bestStateBeats(nextState, prefixScore)) {
-          bestScore = prefixScore;
-          bestState = nextState;
+        if (!narrowBeam) {
+          expanded.push(nextState);
+        } else if (expanded.length < beamWidth || stateSort(nextState, expanded[beamWidth - 1]) < 0) {
+          let index = Math.min(expanded.length, beamWidth - 1);
+          while (index > 0 && stateSort(nextState, expanded[index - 1]) < 0) {
+            expanded[index] = expanded[index - 1];
+            index -= 1;
+          }
+          expanded[index] = nextState;
         }
-        if (nextState.route.length >= minimumRouteCoins && routeEligible({
-          route: nextState.route,
+        const legCount = state.route.length + 1;
+        if (!(legCount >= minimumRouteCoins)) continue;
+        if (beats(nextState, bestState)) bestState = nextState;
+        const eligible = prefixEligible ? prefixEligible(nextEffectiveValue, nextStaminaCost) : routeEligible && routeEligible({
+          route: routeFor(nextState),
           value: nextEffectiveValue,
           totalValue: nextValue,
           effectiveValue: nextEffectiveValue,
           staminaCost: nextStaminaCost,
           totalStaminaCost: nextStaminaCost,
           totalDistance: nextDistance,
-          legCount: nextState.route.length,
+          legCount,
           score: prefixScore,
           first: anchor
-        })) {
-          const eligibleScore = Number(prefixScore);
-          if (!bestEligibleState
-            || eligibleScore > bestEligibleScore
-            || (eligibleScore === bestEligibleScore
-              && (Number(nextState.totalValue || 0) > Number(bestEligibleState.totalValue || 0)
-                || (Number(nextState.totalValue || 0) === Number(bestEligibleState.totalValue || 0)
-                  && Number(nextState.totalDistance || Infinity) < Number(bestEligibleState.totalDistance || Infinity))))) {
-            bestEligibleState = nextState;
-            bestEligibleScore = eligibleScore;
-          }
-        }
+        });
+        if (eligible && beats(nextState, bestEligibleState)) bestEligibleState = nextState;
       }
     }
     if (!expanded.length) break;
-    states = expanded.sort(stateSort).slice(0, beamWidth);
+    states = narrowBeam ? expanded : expanded.sort(stateSort).slice(0, beamWidth);
+    // Only survivors need their own visited keys for the next expansion.
+    for (const state of states) {
+      routeFor(state);
+      state.used = [...state.used, state.key];
+    }
   }
   if (!bestState) return null;
   const selectedState = bestEligibleState || bestState;
-  const bestRoute = selectedState.route;
+  const bestRoute = routeFor(selectedState);
   const summary = {
     totalValue: selectedState.totalValue,
     effectiveValue: selectedState.effectiveValue,

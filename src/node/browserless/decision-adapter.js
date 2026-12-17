@@ -1569,7 +1569,18 @@ function snapshotFallbackThreatBlocks(threat, self, options = {}) {
   return distance <= threatRange;
 }
 
-function normalizeEntityForDecision(entity, self = null, authority = 'realtime', options = {}) {
+// Both decision paths normalize the same protocol fields. Keep the per-frame
+// timing separate from the much larger set of runtime options.
+function realtimeEntityFrame(fallback, snapshotFrameAgeMs, nowMs) {
+  return {
+    nowMs,
+    rawProtocolFields: true,
+    snapshotReceivedAtMs: numberOrNull(fallback.receivedAtMs)
+      ?? (snapshotFrameAgeMs !== null ? nowMs - Math.max(0, snapshotFrameAgeMs) : null)
+  };
+}
+
+function normalizeEntityForDecision(entity, self = null, authority = 'realtime', options = {}, frame = options) {
   if (!entity || typeof entity !== 'object') return null;
   const x = numberOrNull(entity.x);
   const y = numberOrNull(entity.y);
@@ -1581,11 +1592,11 @@ function normalizeEntityForDecision(entity, self = null, authority = 'realtime',
   const stamina5sLimit = staminaLimitForWindow(entity, '5s');
   const stamina1hLimit = staminaLimitForWindow(entity, '1h');
   const stamina1dLimit = staminaLimitForWindow(entity, '1d');
-  const invulnerableMs = options.rawProtocolFields === true
+  const invulnerableMs = frame.rawProtocolFields === true
     ? protocolInvulnerabilityRemainingMs(entity, options)
     : invulnerableRemainingMs(entity, options);
   const fullStamina5s = hasFull5sStamina(entity, options);
-  const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
+  const nowMs = Number.isFinite(Number(frame.nowMs)) ? Number(frame.nowMs) : Date.now();
   const protectionLeaseUntilMs = numberOrNull(entity.invulnerableProtectionLeaseUntilMs);
   const protectionLeaseRemainingMs = protectionLeaseUntilMs === null
     ? 0
@@ -1755,11 +1766,12 @@ const TARGET_SNAPSHOT_DISPLAY_FIELDS = [
   'display_name'
 ];
 
+// Countdown fields are handled exclusively by the time-bounded protection
+// lease. Resolve the fixed exclusions once, not for every entity each frame.
 const TARGET_SNAPSHOT_METADATA_FIELDS = Array.from(new Set([
   ...TARGET_SNAPSHOT_DISPLAY_FIELDS,
-  ...TARGET_SNAPSHOT_STAMINA_FIELDS,
-  ...TARGET_SNAPSHOT_INVULNERABLE_FIELDS
-]));
+  ...TARGET_SNAPSHOT_STAMINA_FIELDS
+])).filter(field => !TARGET_SNAPSHOT_INVULNERABLE_FIELDS.includes(field));
 
 function enrichRealtimeSelfWithSnapshotMetadata(realtimeSelf, snapshotSelf, options = {}) {
   if (!realtimeSelf || !snapshotSelf || typeof realtimeSelf !== 'object' || typeof snapshotSelf !== 'object') {
@@ -1821,70 +1833,48 @@ function enrichRealtimeEntityWithSnapshotProfitMetadata(entity, snapshotEntity, 
     && !hasOwnUsableValue(entity, 'current_join_mode')
     && !hasOwnUsableValue(entity, 'mode')
     && !hasOwnUsableValue(entity, 'joined');
-  const modePatch = snapshotJoinMode
-    ? {
-        profitMetadataMode: snapshotJoinMode,
-        profitMetadataDistance: Number.isFinite(metadataDistance) ? Math.round(metadataDistance) : null,
-        ...(nativeSnapshotActive
-          ? {
-              current_join_mode: snapshotJoinMode,
-              realtimeActiveProvenance: true,
-              realtimeActiveMetadataAuthority: 'ws-snapshot',
-              realtimeActiveMetadataObservedAtMs: numberOrNull(snapshotEntity.receivedAtMs)
-            }
-          : {})
-      }
-    : {
-        profitMetadataDistance: Number.isFinite(metadataDistance) ? Math.round(metadataDistance) : null
-      };
-  const output = {
-    ...entity,
-    ...modePatch
-  };
+  const output = { ...entity };
+  if (snapshotJoinMode) output.profitMetadataMode = snapshotJoinMode;
+  output.profitMetadataDistance = Number.isFinite(metadataDistance) ? Math.round(metadataDistance) : null;
+  if (nativeSnapshotActive) {
+    output.current_join_mode = snapshotJoinMode;
+    output.realtimeActiveProvenance = true;
+    output.realtimeActiveMetadataAuthority = 'ws-snapshot';
+    output.realtimeActiveMetadataObservedAtMs = numberOrNull(snapshotEntity.receivedAtMs);
+  }
   let staminaMerged = false;
-  let invulnerableMerged = false;
   let displayMerged = false;
   for (const field of TARGET_SNAPSHOT_METADATA_FIELDS) {
-    // Countdown values from the snapshot are converted into a bounded
-    // protection lease below. Copying the raw countdown onto the realtime
-    // entity would make an old positive value look permanently authoritative.
-    if (TARGET_SNAPSHOT_INVULNERABLE_FIELDS.includes(field)) continue;
     if (hasOwnUsableValue(output, field) || !hasOwnUsableValue(snapshotEntity, field)) continue;
     output[field] = cloneJson(snapshotEntity[field]);
     if (TARGET_SNAPSHOT_DISPLAY_FIELDS.includes(field)) displayMerged = true;
     if (TARGET_SNAPSHOT_STAMINA_FIELDS.includes(field)) staminaMerged = true;
-    if (TARGET_SNAPSHOT_INVULNERABLE_FIELDS.includes(field)) invulnerableMerged = true;
   }
   if (displayMerged) output.displayMetadataAuthority = 'snapshot';
   if (staminaMerged) output.staminaMetadataAuthority = 'snapshot';
-  if (invulnerableMerged) output.invulnerableMetadataAuthority = 'snapshot';
   const snapshotDropKnown = entityDropKnown(snapshotEntity);
   if (!snapshotDropKnown) {
     return output;
   }
   const reward = entityDropValue(snapshotEntity);
   const currentDropKnown = entityDropKnown(entity);
-  return {
-    ...output,
-    death_reward_preview: snapshotEntity.death_reward_preview,
-    death_drop_coins: snapshotEntity.death_drop_coins,
-    coins: snapshotEntity.coins,
-    reward: currentDropKnown ? entity.reward : reward,
-    coin_reward: currentDropKnown ? entity.coin_reward : reward,
-    drop: currentDropKnown ? entity.drop : reward,
-    dropKnown: true,
-    // Keep reward provenance separate from the broader profit metadata flag.
-    // Snapshot reward metadata may enrich ordinary profit scoring, but it must
-    // never become authority for a combat movement decision.
-    dropAuthority: currentDropKnown
-      ? String(entity.dropAuthority || 'realtime')
-      : 'snapshot',
-    profitMetadataAuthority: 'snapshot'
-  };
+  output.death_reward_preview = snapshotEntity.death_reward_preview;
+  output.death_drop_coins = snapshotEntity.death_drop_coins;
+  output.coins = snapshotEntity.coins;
+  output.reward = currentDropKnown ? entity.reward : reward;
+  output.coin_reward = currentDropKnown ? entity.coin_reward : reward;
+  output.drop = currentDropKnown ? entity.drop : reward;
+  output.dropKnown = true;
+  // Snapshot reward metadata may enrich profit scoring, but never supplies
+  // authority for a combat movement decision.
+  output.dropAuthority = currentDropKnown ? String(entity.dropAuthority || 'realtime') : 'snapshot';
+  output.profitMetadataAuthority = 'snapshot';
+  return output;
 }
 
-function maintainInvulnerableProtectionLease(entity, snapshotEntity, stateful = {}, nowMs = Date.now(), options = {}) {
+function maintainInvulnerableProtectionLease(entity, snapshotEntity, stateful, frame, options) {
   if (!entity || typeof entity !== 'object') return entity;
+  const { nowMs, snapshotReceivedAtMs } = frame;
   const userId = numberOrNull(entity.user_id ?? entity.userId);
   if (userId === null) return entity;
   stateful.invulnerableProtectionLeases = stateful.invulnerableProtectionLeases
@@ -1901,7 +1891,7 @@ function maintainInvulnerableProtectionLease(entity, snapshotEntity, stateful = 
     candidates.push({ untilMs: nowMs + realtimeRemainingMs, observedAtMs: nowMs, source: 'realtime-countdown' });
   }
   const snapshotRemainingMs = protocolInvulnerabilityRemainingMs(snapshotEntity, options);
-  const snapshotObservedAtMs = numberOrNull(snapshotEntity?.receivedAtMs ?? options.snapshotReceivedAtMs);
+  const snapshotObservedAtMs = numberOrNull(snapshotEntity?.receivedAtMs ?? snapshotReceivedAtMs);
   if (snapshotRemainingMs !== null && snapshotRemainingMs > 0 && snapshotObservedAtMs !== null) {
     candidates.push({
       untilMs: snapshotObservedAtMs + snapshotRemainingMs,
@@ -4569,22 +4559,17 @@ function buildBrowserlessStrategyInput(state, options = {}, stateful = {}) {
   const realtime = state?.realtime || {};
   const fallback = state?.fallback || state?.snapshot || {};
   const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
-  const normalizationOptions = { ...options, nowMs, rawProtocolFields: true };
   advanceProfitTickEpoch(stateful, realtime.tick, options);
   const dataGaps = [];
   const snapshotFrameAgeMs = numberOrNull(fallback.frameAgeMs);
   const snapshotMaxAgeMs = Math.max(1000, Number(options.snapshotCoinFallbackMaxAgeMs || 5000));
   const snapshotFreshForMetadata = snapshotFrameAgeMs === null || snapshotFrameAgeMs <= snapshotMaxAgeMs;
-  const snapshotLeaseOptions = {
-    ...options,
-    snapshotReceivedAtMs: numberOrNull(fallback.receivedAtMs)
-      ?? (snapshotFrameAgeMs !== null ? nowMs - Math.max(0, snapshotFrameAgeMs) : null)
-  };
+  const entityFrame = realtimeEntityFrame(fallback, snapshotFrameAgeMs, nowMs);
   const snapshotEntitiesByUserId = snapshotFreshForMetadata ? snapshotEntityByUserId(fallback) : new Map();
   const rawSelfUserId = numberOrNull(realtime.self?.user_id ?? realtime.self?.userId ?? state?.userId ?? options.userId);
   const snapshotSelf = rawSelfUserId !== null ? snapshotEntitiesByUserId.get(rawSelfUserId) : null;
   const enrichedSelf = enrichRealtimeSelfWithSnapshotMetadata(realtime.self, snapshotSelf, options);
-  const self = normalizeEntityForDecision(enrichedSelf.self, null, 'realtime', normalizationOptions);
+  const self = normalizeEntityForDecision(enrichedSelf.self, null, 'realtime', options, entityFrame);
   if (enrichedSelf.staminaMerged) dataGaps.push('self-stamina-from-snapshot');
   if (!self) dataGaps.push('missing-realtime-self');
   const whitelistIdentityContext = buildWhitelistSafetyIdentityContext(options, nowMs);
@@ -4593,14 +4578,14 @@ function buildBrowserlessStrategyInput(state, options = {}, stateful = {}) {
     .map(entity => {
       const snapshotEntity = snapshotEntitiesByUserId.get(numberOrNull(entity?.user_id ?? entity?.userId));
       return maintainInvulnerableProtectionLease(
-        enrichRealtimeEntityWithSnapshotProfitMetadata(entity, snapshotEntity, snapshotLeaseOptions),
+        enrichRealtimeEntityWithSnapshotProfitMetadata(entity, snapshotEntity, options),
         snapshotEntity,
         stateful,
-        nowMs,
-        snapshotLeaseOptions
+        entityFrame,
+        options
       );
     })
-    .map(entity => normalizeEntityForDecision(entity, self, 'realtime', normalizationOptions))
+    .map(entity => normalizeEntityForDecision(entity, self, 'realtime', options, entityFrame))
     .filter(Boolean);
   annotateBrowserlessRecentActivity(realtimeEntities, stateful, nowMs, options);
   const decisionEntities = realtimeEntities.map(entity => refreshDecisionEntityActivity(
@@ -4917,17 +4902,12 @@ function buildBrowserlessCombatStrategyInput(state, options = {}, stateful = {})
   const realtime = state?.realtime || {};
   const fallback = state?.fallback || state?.snapshot || {};
   const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
-  const normalizationOptions = { ...options, nowMs, rawProtocolFields: true };
   advanceProfitTickEpoch(stateful, realtime.tick, options);
   const whitelistIdentityContext = buildWhitelistSafetyIdentityContext(options, nowMs);
   const snapshotFrameAgeMs = numberOrNull(fallback.frameAgeMs);
   const snapshotMaxAgeMs = Math.max(1000, Number(options.snapshotCoinFallbackMaxAgeMs || 5000));
   const snapshotFreshForMetadata = snapshotFrameAgeMs === null || snapshotFrameAgeMs <= snapshotMaxAgeMs;
-  const snapshotLeaseOptions = {
-    ...options,
-    snapshotReceivedAtMs: numberOrNull(fallback.receivedAtMs)
-      ?? (snapshotFrameAgeMs !== null ? nowMs - Math.max(0, snapshotFrameAgeMs) : null)
-  };
+  const entityFrame = realtimeEntityFrame(fallback, snapshotFrameAgeMs, nowMs);
   const rawSelfUserId = numberOrNull(realtime.self?.user_id ?? realtime.self?.userId ?? state?.userId ?? options.userId);
   const priorityUserIds = new Set();
   if (rawSelfUserId !== null) priorityUserIds.add(String(rawSelfUserId));
@@ -4992,7 +4972,7 @@ function buildBrowserlessCombatStrategyInput(state, options = {}, stateful = {})
   markInputStage('metadata-index');
   const snapshotSelf = rawSelfUserId !== null ? snapshotEntitiesByUserId.get(rawSelfUserId) : null;
   const enrichedSelf = enrichRealtimeSelfWithSnapshotMetadata(realtime.self, snapshotSelf, options);
-  const self = normalizeEntityForDecision(enrichedSelf.self, null, 'realtime', normalizationOptions);
+  const self = normalizeEntityForDecision(enrichedSelf.self, null, 'realtime', options, entityFrame);
   markInputStage('self-normalize');
   const selfUserId = Number(self?.user_id ?? state?.userId ?? options.userId ?? 0);
   const realtimeEntities = [];
@@ -5000,12 +4980,14 @@ function buildBrowserlessCombatStrategyInput(state, options = {}, stateful = {})
     const userId = numberOrNull(entity?.user_id ?? entity?.userId);
     if (userId !== null && Number(userId) === selfUserId) continue;
     const snapshotEntity = userId === null ? null : snapshotEntitiesByUserId.get(userId);
-    const enriched = maintainInvulnerableProtectionLease(enrichRealtimeEntityWithSnapshotProfitMetadata(
-      entity,
+    const enriched = maintainInvulnerableProtectionLease(
+      enrichRealtimeEntityWithSnapshotProfitMetadata(entity, snapshotEntity, options),
       snapshotEntity,
-      snapshotLeaseOptions
-    ), snapshotEntity, stateful, nowMs, snapshotLeaseOptions);
-    const normalized = normalizeEntityForDecision(enriched, self, 'realtime', normalizationOptions);
+      stateful,
+      entityFrame,
+      options
+    );
+    const normalized = normalizeEntityForDecision(enriched, self, 'realtime', options, entityFrame);
     if (normalized) realtimeEntities.push(normalized);
   }
   markInputStage('entity-normalize');
@@ -5587,10 +5569,10 @@ function staminaResetGraceMs(options = {}) {
   return Math.max(0, Number(options.staminaResetGraceMs ?? BROWSER_RUNTIME_DEFAULTS.staminaResetGraceMs ?? 0));
 }
 
-function opportunityStaminaAffordable(self, staminaCost, options = {}) {
+function opportunityStaminaAffordable(self, staminaCost, options = {}, preparedBudget) {
   const cost = Number(staminaCost);
   if (!Number.isFinite(cost) || cost <= 0) return true;
-  const budget = opportunityLongStaminaBudget(self, options);
+  const budget = preparedBudget ?? opportunityLongStaminaBudget(self, options);
   return !Number.isFinite(budget) || cost <= budget;
 }
 
@@ -7341,6 +7323,13 @@ function currentHeldCoinRouteChoice(stateful = {}, nowMs = 0) {
 
 function coinRouteCoreOptions(input, stateful = {}, options = {}) {
   const self = input?.self || null;
+  // Every prefix in this synchronous search uses the same frame and budget.
+  const budget = opportunityLongStaminaBudget(self, options);
+  const scoreOptions = {
+    weight: options.coinOpportunityValue ?? BROWSER_RUNTIME_DEFAULTS.coinOpportunityValue,
+    distanceFloor: options.opportunityDistanceFloor ?? BROWSER_RUNTIME_DEFAULTS.opportunityDistanceFloor,
+    distanceScoreScale: options.opportunityDistanceScoreScale ?? BROWSER_RUNTIME_DEFAULTS.opportunityDistanceScoreScale
+  };
   const maxPointsDense = options.coinRouteMaxPointsDense ?? BROWSER_RUNTIME_DEFAULTS.coinRouteMaxPointsDense;
   const configuredMaxPointsMid = options.coinRouteMaxPointsMid ?? BROWSER_RUNTIME_DEFAULTS.coinRouteMaxPointsMid;
   const maxPointsMid = options.profitThresholdContext?.active
@@ -7367,13 +7356,9 @@ function coinRouteCoreOptions(input, stateful = {}, options = {}) {
     linkDistance: options.coinRouteLinkDistance ?? BROWSER_RUNTIME_DEFAULTS.coinRouteLinkDistance,
     maxLinkDistance: options.coinRouteMaxLinkDistance ?? BROWSER_RUNTIME_DEFAULTS.coinRouteMaxLinkDistance,
     beamWidth: options.coinRouteBeamWidth ?? BROWSER_RUNTIME_DEFAULTS.coinRouteBeamWidth,
-    coinOpportunityValue: options.coinOpportunityValue ?? BROWSER_RUNTIME_DEFAULTS.coinOpportunityValue,
-    valueScore: (value, staminaCost, weight = options.coinOpportunityValue ?? BROWSER_RUNTIME_DEFAULTS.coinOpportunityValue) => opportunityValueScoreCore(value, staminaCost, {
-      weight,
-      distanceFloor: options.opportunityDistanceFloor ?? BROWSER_RUNTIME_DEFAULTS.opportunityDistanceFloor,
-      distanceScoreScale: options.opportunityDistanceScoreScale ?? BROWSER_RUNTIME_DEFAULTS.opportunityDistanceScoreScale
-    }),
-    staminaAffordable: staminaCost => opportunityStaminaAffordable(self, staminaCost, options),
+    coinOpportunityValue: scoreOptions.weight,
+    valueScore: (value, staminaCost) => opportunityValueScoreCore(value, staminaCost, scoreOptions),
+    staminaAffordable: cost => opportunityStaminaAffordable(self, cost, options, budget),
     nearbyFirstCoinDistance: options.coinRouteNearbyFirstCoinDistance ?? BROWSER_RUNTIME_DEFAULTS.coinRouteNearbyFirstCoinDistance,
     firstCoinDistanceRatio: options.coinRouteFirstCoinDistanceRatio ?? BROWSER_RUNTIME_DEFAULTS.coinRouteFirstCoinDistanceRatio,
     firstCoinDistanceSlack: options.coinRouteFirstCoinDistanceSlack ?? BROWSER_RUNTIME_DEFAULTS.coinRouteFirstCoinDistanceSlack,
@@ -7395,6 +7380,9 @@ function coinRouteCoreOptions(input, stateful = {}, options = {}) {
     anchorLimit: options.coinRouteAnchorLimit ?? BROWSER_RUNTIME_DEFAULTS.coinRouteAnchorLimit,
     minimumRouteCoins: options.coinRouteMinCoins ?? OPPORTUNITY_CONSTANTS.COIN_ROUTE_MIN_COINS,
     routeEligible,
+    routePrefixEligible: options.profitThresholdContext?.active
+      ? (reward, cost) => profitRewardAndCostEligible(reward, cost, options.profitThresholdContext)
+      : undefined,
     closerCoinEligible,
     heldCoinEligible: closerCoinEligible,
     safeCoinCandidates: (coins, routeThreats, maxDistance, routeSelf = self) => (coins || [])
@@ -12509,8 +12497,8 @@ function buildBrowserlessPreTargetIncomingSafetyDecision(input, assessment, opti
   };
 }
 
-function preserveIncomingLaneBeforeProfitAction(action, input, assessment, options = {}) {
-  if (!action || !assessment?.cover?.currentLaneSafe || options.healthyLootPriority
+function preserveIncomingLaneBeforeProfitAction(action, input, assessment, healthyLootPriority, options) {
+  if (!action || !assessment?.cover?.currentLaneSafe || healthyLootPriority
     || action.shouldLeave || action.band === 'exit' || action.band === 'safety'
     || !['coin', 'seek-coin', 'seek-enemy', 'seek-remote-player', 'profit-candidate',
       'move-to-target', 'patrol'].includes(action.kind)) return action;
@@ -13616,8 +13604,7 @@ function buildBrowserlessRealtimeControlDecision(state, stateful = {}, options =
     centerHardBoundary = applyCenterActivityHardBoundary(input, highValueCoinAction, options);
   }
   if (centerHardBoundary.applied) action = centerHardBoundary.action;
-  action = preserveIncomingLaneBeforeProfitAction(action, input, incomingThreatAssessment,
-    { ...options, healthyLootPriority });
+  action = preserveIncomingLaneBeforeProfitAction(action, input, incomingThreatAssessment, healthyLootPriority, options);
   applyPostKillSettlementMovementToCombat(combat, action);
   const avoidanceMovementSafety = action?.reason === 'avoid-invulnerable-target'
     ? applyFinalMovementSafetyOverride(combat, action, input.self, options)
@@ -16576,8 +16563,7 @@ function buildBrowserlessDecision(state, stateful = {}, options = {}) {
     band = action.band || band || 'wait';
     reason = action.reason || reason || 'no-profitable-candidate';
   }
-  action = preserveIncomingLaneBeforeProfitAction(action, input, incomingThreatAssessment,
-    { ...options, healthyLootPriority });
+  action = preserveIncomingLaneBeforeProfitAction(action, input, incomingThreatAssessment, healthyLootPriority, options);
   if (action?.reason === 'incoming-bullet-dodge') {
     kind = action.kind;
     band = action.band;

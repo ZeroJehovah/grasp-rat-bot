@@ -8679,6 +8679,32 @@ async function runSelfTest() {
           raw?.invulnerableRemainingMs
         ].join('|');
       }, '94100|94100|94100|94200|94200'),
+    checkCase('browserless entity frame preserves custom options and expires snapshot protection at the same tick',
+      () => {
+        const self = nativeSelfFixture(0, 0);
+        const target = { entity_id: 2, user_id: 8, x: 1200, y: 0, hp: 80, vx: 10, stamina_5s_remaining_milli: 900 };
+        const state = {
+          userId: 7,
+          realtime: testRealtime(51, self, [self, target], 0),
+          fallback: {
+            tick: 50, receivedAtMs: 1000, frameAgeMs: 200,
+            entities: [{ ...target, x: 1210, death_drop_coins: 13, invulnerable_remaining_ticks: 4 }]
+          }
+        };
+        return [buildBrowserlessStrategyInput, buildBrowserlessCombatStrategyInput].map(build => {
+          const stateful = {};
+          const options = {
+            combatServerTickMs: 75, defaultLimit: 1000, fullRatio: 0.9,
+            snapshotEntityMetadataMaxDistanceCm: 10, rawProtocolFields: false, snapshotReceivedAtMs: 0
+          };
+          const at = nowMs => build(state, { ...options, nowMs }, stateful).visibleTargets[0];
+          const before = at(1299);
+          const expired = at(1300);
+          return [before?.fullStamina5s, before?.drop, before?.dropAuthority,
+            before?.invulnerableProtectionRemainingMs, expired?.invulnerable,
+            stateful.invulnerableProtectionLeases[8] === undefined].join(':');
+        }).join('|');
+      }, 'true:13:snapshot:1:false:true|true:13:snapshot:1:false:true'),
     checkCase('browserless decision adapter emits snapshot fallback profit without commands',
       () => {
         const adapter = createBrowserlessDecisionAdapter({ userId: 7 });
