@@ -3,7 +3,7 @@
 const { panelTargetRolesCore, postKillPresentationCore } = require('./panel-presentation');
 
 // Bump only when this browserless web page or its frontend assets change.
-const BROWSERLESS_WEB_PANEL_VERSION = '2026.11.22.1';
+const BROWSERLESS_WEB_PANEL_VERSION = '2026.12.19.1';
 const BROWSERLESS_WEB_PANEL_ICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23060b16'/%3E%3Ccircle cx='32' cy='32' r='23' fill='none' stroke='%2338bdf8' stroke-width='4' stroke-opacity='.55'/%3E%3Cpath d='M32 9v46M9 32h46' stroke='%2394a3b8' stroke-width='3' stroke-opacity='.45'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%2334d399'/%3E%3Ccircle cx='46' cy='20' r='4' fill='%2338bdf8'/%3E%3Ccircle cx='19' cy='43' r='4' fill='%23fb7185'/%3E%3Cpath d='M32 32l14-12' stroke='%2338bdf8' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E";
 
 function mapMarkerKeyCore(kind, primary, fallback = '') {
@@ -576,8 +576,10 @@ function renderBrowserlessWebPanel() {
     ::-webkit-scrollbar-button{display:none;width:0;height:0}
     body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
     main{max-width:1180px;margin:0 auto;padding:14px}
-    header{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
     h1{margin:0;font-size:18px;line-height:1.2;font-weight:680;letter-spacing:0}
+    .panel-switch-link{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:3px 11px;border-radius:999px;border:1px solid rgba(56,189,248,.42);background:linear-gradient(135deg,rgba(14,165,233,.16),rgba(129,140,248,.14));color:#7dd3fc;font-size:12px;font-weight:650;text-decoration:none;white-space:nowrap;transition:border-color .18s ease,background .18s ease,transform .18s ease,box-shadow .18s ease}
+    .panel-switch-link:hover{text-decoration:none;border-color:rgba(56,189,248,.82);background:linear-gradient(135deg,rgba(14,165,233,.26),rgba(129,140,248,.24));color:#e0f2fe;box-shadow:0 0 14px rgba(56,189,248,.25);transform:translateY(-1px)}
     button{font:inherit;min-height:32px;border:1px solid var(--line);background:#20252a;color:var(--text);border-radius:6px;padding:5px 10px;cursor:pointer}
     button:hover{border-color:#58616b}
     .toolbar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end}
@@ -772,6 +774,7 @@ function renderBrowserlessWebPanel() {
   <main>
     <header>
       <h1>囤囤鼠历险记Bot</h1>
+      <a id="panelSwitchLink" class="panel-switch-link" href="/neo" title="切换到 Neo 战术指挥台新版界面">⚡ 炫酷新版</a>
     </header>
 
     <div class="layout">
@@ -4857,8 +4860,1825 @@ function renderBrowserlessWebPanel() {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => document.body.classList.remove('panel-collapse-initializing'));
     });
+    const panelSwitchLink = document.getElementById('panelSwitchLink');
+    if (panelSwitchLink && params.get('token')) {
+      const switchUrl = new URL(panelSwitchLink.getAttribute('href') || '/neo', location.origin);
+      switchUrl.searchParams.set('token', params.get('token'));
+      panelSwitchLink.href = switchUrl.pathname + switchUrl.search;
+    }
     syncAutoRefreshForVisibility();
   </script>
+</body>
+</html>`;
+}
+
+function renderBrowserlessWebPanelNeoCss() {
+  return `
+    :root{
+      color-scheme:dark;
+      --bg:#04070e;
+      --bg-deep:#020409;
+      --panel:rgba(10,16,30,.72);
+      --panel-strong:rgba(13,21,38,.88);
+      --panel2:rgba(5,9,18,.78);
+      --line:rgba(148,163,184,.16);
+      --line-bright:rgba(var(--accent-rgb),.46);
+      --text:#f1f5f9;
+      --muted:#94a3b8;
+      --green:#34d399;
+      --amber:#fbbf24;
+      --red:#fb7185;
+      --blue:#38bdf8;
+      --coin:#fbbf24;
+      --accent:#22d3ee;
+      --accent-2:#818cf8;
+      --accent-rgb:34,211,238;
+      --accent2-rgb:129,140,248;
+      --glow:0 0 28px rgba(var(--accent-rgb),.14),inset 0 1px 0 rgba(255,255,255,.07);
+      --font-sans:"Inter","PingFang SC","Microsoft YaHei",system-ui,-apple-system,Segoe UI,sans-serif;
+      --font-mono:ui-monospace,"JetBrains Mono","SFMono-Regular",Menlo,Consolas,monospace;
+      scrollbar-width:thin;
+      scrollbar-color:rgba(var(--accent-rgb),.34) transparent;
+    }
+    :root[data-neo-theme="emerald"]{
+      --accent:#34d399;--accent-2:#22d3ee;--accent-rgb:52,211,153;--accent2-rgb:34,211,238;
+    }
+    :root[data-neo-theme="amber"]{
+      --accent:#fbbf24;--accent-2:#fb923c;--accent-rgb:251,191,36;--accent2-rgb:251,146,60;
+    }
+    :root[data-neo-theme="crimson"]{
+      --accent:#fb7185;--accent-2:#c084fc;--accent-rgb:251,113,133;--accent2-rgb:192,132,252;
+    }
+    *{box-sizing:border-box}
+    ::-webkit-scrollbar{width:7px;height:7px;background:transparent}
+    ::-webkit-scrollbar-track,::-webkit-scrollbar-track-piece,::-webkit-scrollbar-corner{background:transparent;border:0;box-shadow:none}
+    ::-webkit-scrollbar-thumb{border-radius:999px;background:rgba(var(--accent-rgb),.34)}
+    ::-webkit-scrollbar-thumb:hover{background:rgba(var(--accent-rgb),.58)}
+    ::-webkit-scrollbar-button{display:none;width:0;height:0}
+    html{background:var(--bg-deep)}
+    body{
+      margin:0;
+      min-height:100vh;
+      background:var(--bg);
+      color:var(--text);
+      font:13px/1.48 var(--font-sans);
+      overflow-x:hidden;
+      -webkit-font-smoothing:antialiased;
+    }
+
+    /* Living Atmospheric Obsidian Backdrop */
+    .neo-backdrop{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden;background:radial-gradient(circle at 12% -8%,rgba(var(--accent-rgb),.16),transparent 42%),radial-gradient(circle at 88% 108%,rgba(var(--accent2-rgb),.16),transparent 44%),linear-gradient(180deg,#03060c 0%,#060c18 52%,#03060d 100%)}
+    .neo-backdrop::before{
+      content:"";position:absolute;inset:-40px;
+      background-image:linear-gradient(rgba(var(--accent-rgb),.055) 1px,transparent 1px),linear-gradient(90deg,rgba(var(--accent-rgb),.055) 1px,transparent 1px);
+      background-size:46px 46px;
+      mask-image:radial-gradient(ellipse 84% 72% at 50% 34%,#000 18%,transparent 85%);
+      -webkit-mask-image:radial-gradient(ellipse 84% 72% at 50% 34%,#000 18%,transparent 85%);
+    }
+    .neo-backdrop::after{
+      content:"";position:absolute;inset:0;
+      background:repeating-linear-gradient(180deg,rgba(255,255,255,.022) 0,rgba(255,255,255,.022) 1px,transparent 1px,transparent 4px);
+      opacity:.55;
+    }
+    .neo-orb{position:absolute;border-radius:50%;filter:blur(74px);opacity:.38;will-change:transform}
+    .neo-orb-1{width:460px;height:460px;top:-160px;left:-110px;background:rgba(var(--accent-rgb),.44);animation:neo-float-1 18s ease-in-out infinite alternate}
+    .neo-orb-2{width:420px;height:420px;bottom:-150px;right:-90px;background:rgba(var(--accent2-rgb),.42);animation:neo-float-2 22s ease-in-out infinite alternate}
+    #neoAmbientCanvas{position:absolute;inset:0;width:100%;height:100%;opacity:.65}
+    @keyframes neo-float-1{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(60px,36px,0) scale(1.12)}}
+    @keyframes neo-float-2{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(-54px,-32px,0) scale(1.1)}}
+    @keyframes neo-spin{to{transform:rotate(360deg)}}
+    @keyframes neo-sync-progress{0%{transform:scaleX(0);opacity:.95}92%{transform:scaleX(1);opacity:.95}100%{transform:scaleX(1);opacity:.35}}
+    @keyframes neo-jump-flash{0%{box-shadow:0 0 0 1px rgba(var(--accent-rgb),.95),0 0 36px rgba(var(--accent-rgb),.45)}100%{box-shadow:var(--glow)}}
+    @keyframes status-breathe{0%,100%{opacity:.62;transform:scale(.82);box-shadow:0 0 0 0 rgba(var(--accent-rgb),.42)}50%{opacity:1;transform:scale(1);box-shadow:0 0 0 7px rgba(var(--accent-rgb),0)}}
+    @keyframes neo-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+
+    main{position:relative;z-index:1;max-width:1460px;margin:0 auto;padding:16px 18px 28px}
+
+    /* Command Header */
+    .neo-header{
+      position:relative;
+      display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+      padding:12px 16px;margin-bottom:14px;
+      border-radius:14px;
+      border:1px solid rgba(var(--accent-rgb),.26);
+      background:linear-gradient(135deg,rgba(13,22,40,.88),rgba(7,12,24,.78));
+      backdrop-filter:blur(20px) saturate(145%);
+      -webkit-backdrop-filter:blur(20px) saturate(145%);
+      box-shadow:0 12px 34px rgba(0,0,0,.42),0 0 28px rgba(var(--accent-rgb),.11),inset 0 1px 0 rgba(255,255,255,.1);
+      overflow:hidden;
+    }
+    .neo-header::before{
+      content:"";position:absolute;top:0;left:18px;right:18px;height:1px;
+      background:linear-gradient(90deg,transparent,rgba(var(--accent-rgb),.88),rgba(var(--accent2-rgb),.82),transparent);
+    }
+    .neo-brand{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}
+    .neo-emblem{
+      position:relative;width:36px;height:36px;flex:0 0 36px;border-radius:10px;
+      display:inline-flex;align-items:center;justify-content:center;
+      background:radial-gradient(circle at 35% 30%,rgba(var(--accent-rgb),.26),rgba(8,14,28,.9));
+      border:1px solid rgba(var(--accent-rgb),.42);
+      box-shadow:0 0 18px rgba(var(--accent-rgb),.25),inset 0 0 12px rgba(var(--accent-rgb),.16);
+      color:var(--accent);
+    }
+    .neo-emblem-ring{animation:neo-spin 12s linear infinite;transform-origin:18px 18px}
+    .neo-brand-text{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+    h1{
+      margin:0;font-size:19px;line-height:1.15;font-weight:780;letter-spacing:.01em;
+      background:linear-gradient(120deg,#ffffff 18%,var(--accent) 68%,var(--accent-2) 100%);
+      -webkit-background-clip:text;background-clip:text;color:transparent;
+    }
+    .neo-tag{
+      display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:6px;
+      font:700 10px/1.3 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;
+      color:var(--accent);background:rgba(var(--accent-rgb),.12);
+      border:1px solid rgba(var(--accent-rgb),.34);
+    }
+    .neo-mode-badge{
+      display:inline-flex;align-items:center;gap:7px;padding:4px 11px;border-radius:999px;
+      font-size:12px;font-weight:680;letter-spacing:.02em;
+      background:rgba(15,23,42,.82);border:1px solid var(--line);color:var(--muted);
+      transition:border-color .22s ease,box-shadow .22s ease,color .22s ease;
+    }
+    .neo-mode-badge.ok{color:var(--green);border-color:rgba(52,211,153,.42);background:rgba(16,185,129,.12);box-shadow:0 0 18px rgba(52,211,153,.18)}
+    .neo-mode-badge.bad{color:var(--red);border-color:rgba(251,113,133,.52);background:rgba(244,63,94,.16);box-shadow:0 0 20px rgba(251,113,133,.28)}
+    .neo-mode-badge.warn{color:var(--amber);border-color:rgba(251,191,36,.46);background:rgba(245,158,11,.13);box-shadow:0 0 18px rgba(251,191,36,.2)}
+    .neo-mode-badge.info{color:var(--blue);border-color:rgba(56,189,248,.38);background:rgba(14,165,233,.11)}
+    .neo-mode-dot{width:8px;height:8px;border-radius:50%;background:currentColor;box-shadow:0 0 10px currentColor}
+    .neo-mode-badge.ok .neo-mode-dot,.neo-mode-badge.bad .neo-mode-dot,.neo-mode-badge.warn .neo-mode-dot{animation:status-breathe 1.6s ease-in-out infinite}
+
+    .neo-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+    .neo-sync-pill{
+      display:inline-flex;align-items:center;gap:8px;min-height:30px;padding:0 11px;border-radius:999px;
+      border:1px solid var(--line);background:rgba(5,10,20,.72);color:var(--muted);
+      font:600 11px/1 var(--font-mono);font-variant-numeric:tabular-nums;
+    }
+    .neo-sync-track{width:46px;height:4px;border-radius:999px;background:rgba(148,163,184,.18);overflow:hidden}
+    .neo-sync-bar{height:100%;width:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),var(--accent-2));transform-origin:left center;transform:scaleX(0)}
+    .neo-sync-bar.running{animation:neo-sync-progress 3s linear 1 forwards}
+    .neo-theme-group{
+      display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:999px;
+      border:1px solid var(--line);background:rgba(5,10,20,.72);
+    }
+    .neo-theme-dot{
+      width:16px;height:16px;min-height:16px;padding:0;border-radius:50%;
+      border:2px solid transparent;cursor:pointer;position:relative;
+      transition:transform .16s ease,box-shadow .16s ease,border-color .16s ease;
+    }
+    .neo-theme-dot:hover{transform:scale(1.16)}
+    .neo-theme-dot[data-neo-theme="cyan"]{background:linear-gradient(135deg,#22d3ee,#818cf8)}
+    .neo-theme-dot[data-neo-theme="emerald"]{background:linear-gradient(135deg,#34d399,#22d3ee)}
+    .neo-theme-dot[data-neo-theme="amber"]{background:linear-gradient(135deg,#fbbf24,#fb923c)}
+    .neo-theme-dot[data-neo-theme="crimson"]{background:linear-gradient(135deg,#fb7185,#c084fc)}
+    .neo-theme-dot[aria-pressed="true"]{border-color:#fff;box-shadow:0 0 12px rgba(var(--accent-rgb),.75);transform:scale(1.12)}
+
+    button,.neo-btn-link{
+      font:inherit;min-height:30px;padding:4px 11px;border-radius:8px;
+      border:1px solid rgba(148,163,184,.24);
+      background:linear-gradient(180deg,rgba(24,35,58,.86),rgba(13,20,36,.9));
+      color:var(--text);cursor:pointer;
+      display:inline-flex;align-items:center;justify-content:center;gap:5px;
+      text-decoration:none;white-space:nowrap;
+      transition:border-color .18s ease,box-shadow .18s ease,transform .15s ease,background .18s ease;
+    }
+    button:hover,.neo-btn-link:hover{
+      text-decoration:none;
+      border-color:rgba(var(--accent-rgb),.62);
+      box-shadow:0 0 16px rgba(var(--accent-rgb),.22);
+      transform:translateY(-1px);
+    }
+    button:active,.neo-btn-link:active{transform:translateY(0)}
+    .neo-ctrl-btn{font-size:12px;font-weight:600;color:#cbd5e1}
+    .neo-ctrl-btn[aria-pressed="true"]{border-color:rgba(var(--accent-rgb),.56);color:var(--accent);background:rgba(var(--accent-rgb),.12)}
+    .neo-switch-classic{
+      border-color:rgba(var(--accent-rgb),.44);
+      background:linear-gradient(135deg,rgba(var(--accent-rgb),.16),rgba(var(--accent2-rgb),.14));
+      color:#e2e8f0;font-size:12px;font-weight:650;
+    }
+
+    /* Live Telemetry KPI Strip */
+    .neo-kpi-strip{
+      display:grid;
+      grid-template-columns:repeat(6,minmax(0,1fr));
+      gap:10px;
+      margin-bottom:14px;
+    }
+    .neo-kpi{
+      position:relative;overflow:hidden;
+      padding:10px 12px;border-radius:12px;
+      border:1px solid var(--line);
+      background:linear-gradient(160deg,rgba(14,23,42,.82),rgba(7,12,24,.76));
+      backdrop-filter:blur(16px);
+      -webkit-backdrop-filter:blur(16px);
+      box-shadow:var(--glow);
+      cursor:pointer;
+      transition:border-color .2s ease,transform .18s ease,box-shadow .2s ease;
+      min-width:0;
+    }
+    .neo-kpi::before{
+      content:"";position:absolute;inset:0;pointer-events:none;opacity:0;
+      background:radial-gradient(200px circle at var(--mx,50%) var(--my,50%),rgba(var(--accent-rgb),.16),transparent 70%);
+      transition:opacity .25s ease;
+    }
+    .neo-kpi:hover{border-color:rgba(var(--accent-rgb),.5);transform:translateY(-2px);box-shadow:0 10px 26px rgba(0,0,0,.35),0 0 22px rgba(var(--accent-rgb),.16)}
+    .neo-kpi:hover::before{opacity:1}
+    .neo-kpi::after{
+      content:"";position:absolute;top:0;left:0;right:0;height:2px;
+      background:linear-gradient(90deg,rgba(var(--accent-rgb),.75),rgba(var(--accent2-rgb),.25),transparent);
+      opacity:.55;
+    }
+    .neo-kpi-label{
+      display:flex;align-items:center;justify-content:space-between;gap:6px;
+      font-size:10px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);
+      margin-bottom:6px;white-space:nowrap;
+    }
+    .neo-kpi-tag{font-family:var(--font-mono);font-size:10px;color:var(--accent);opacity:.9}
+    .neo-kpi-main{
+      display:flex;align-items:baseline;justify-content:space-between;gap:6px;
+      font-size:16px;font-weight:780;line-height:1.2;font-variant-numeric:tabular-nums;
+      min-width:0;
+    }
+    .neo-kpi-main>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .neo-kpi-sub{
+      margin-top:5px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;
+      display:flex;align-items:center;justify-content:space-between;gap:6px;
+      white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    }
+    .neo-kpi-sub-chips{display:flex;align-items:center;gap:7px;flex-wrap:nowrap;overflow:hidden;font-family:var(--font-mono);font-size:11px}
+    .neo-kpi-bar-track{margin-top:6px;height:5px;border-radius:999px;background:rgba(148,163,184,.16);overflow:hidden}
+    .neo-kpi-bar-fill{height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,var(--accent),var(--green));transition:width .3s ease,background .3s ease}
+    .neo-kpi-bar-fill.ok{background:linear-gradient(90deg,#10b981,#34d399)}
+    .neo-kpi-bar-fill.warn{background:linear-gradient(90deg,#f59e0b,#fbbf24)}
+    .neo-kpi-bar-fill.bad{background:linear-gradient(90deg,#e11d48,#fb7185)}
+    .neo-kpi-bar-fill.info{background:linear-gradient(90deg,#0284c7,#38bdf8)}
+    .neo-stamina-bars{display:grid;gap:4px;margin-top:2px}
+    .neo-stamina-row{display:grid;grid-template-columns:20px 1fr auto;align-items:center;gap:6px;font:600 10.5px/1.1 var(--font-mono);font-variant-numeric:tabular-nums}
+    .neo-stamina-row .neo-st-track{height:4px;border-radius:999px;background:rgba(148,163,184,.16);overflow:hidden}
+    .neo-stamina-row .neo-st-fill{height:100%;width:0;border-radius:inherit;background:var(--accent);transition:width .3s ease}
+
+    /* Core Semantic Colors & Dots */
+    .toolbar{display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+    .pill{display:inline-flex;align-items:center;min-height:24px;border:1px solid rgba(var(--accent-rgb),.3);border-radius:999px;padding:2px 10px;background:rgba(var(--accent-rgb),.08);color:var(--muted);font-size:11px;font-weight:650;white-space:nowrap}
+    .ok{color:var(--green)}.warn{color:var(--amber)}.bad{color:var(--red)}.info{color:var(--blue)}.coin{color:var(--coin)}.small-coin{color:#fde68a}.active-player{color:#fda4af}.muted{color:var(--muted)}
+    .value-with-dot{display:inline-flex;align-items:center;gap:6px}
+    .field-value-text{min-width:0;overflow-wrap:anywhere}
+    .status-dot{width:8px;height:8px;border-radius:999px;flex:0 0 auto;background:currentColor;box-shadow:0 0 8px currentColor}
+    .status-dot.breathe{animation:status-breathe 1.6s ease-in-out infinite}
+    .transport-metric{color:var(--text);font-family:var(--font-mono);font-size:12px;font-variant-numeric:tabular-nums}
+    .transport-metric .metric-value{font-weight:700}
+    .transport-metric.muted,.transport-metric.muted .metric-value{color:var(--muted)}
+
+    /* Asymmetric Command Grid */
+    .neo-alerts{display:flex;flex-direction:column;gap:12px;margin-bottom:14px}
+    .neo-alerts[hidden]{display:none}
+    .neo-arena{
+      display:grid;
+      grid-template-columns:minmax(380px,1.02fr) minmax(0,1.28fr);
+      gap:14px;
+      align-items:start;
+      margin-bottom:14px;
+    }
+    .neo-arena-side{display:flex;flex-direction:column;gap:12px;min-width:0}
+    .stats-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+    .neo-intel-grid{
+      display:grid;
+      grid-template-columns:minmax(0,1.18fr) minmax(0,.92fr) minmax(0,1.1fr);
+      gap:14px;
+      align-items:stretch;
+      margin-bottom:14px;
+    }
+    .neo-sys-grid{
+      display:grid;
+      grid-template-columns:repeat(3,minmax(0,1fr));
+      gap:14px;
+      align-items:start;
+    }
+
+    /* Frosted Glass Tactical Panels */
+    section{
+      position:relative;
+      border:1px solid var(--line);
+      background:linear-gradient(165deg,rgba(13,22,40,.8),rgba(7,12,24,.74));
+      backdrop-filter:blur(18px) saturate(135%);
+      -webkit-backdrop-filter:blur(18px) saturate(135%);
+      border-radius:14px;
+      padding:13px 14px;
+      min-width:0;
+      box-shadow:0 10px 30px rgba(0,0,0,.32),var(--glow);
+      transition:border-color .22s ease,box-shadow .22s ease;
+    }
+    section::before{
+      content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;
+      background:radial-gradient(280px circle at var(--mx,50%) var(--my,50%),rgba(var(--accent-rgb),.11),transparent 68%);
+      transition:opacity .25s ease;
+    }
+    section:hover{border-color:rgba(var(--accent-rgb),.34)}
+    section:hover::before{opacity:1}
+    section.neo-jump-highlight{animation:neo-jump-flash 1.15s ease-out}
+
+    section[data-panel-key="current-action"]{
+      border-color:rgba(var(--accent-rgb),.32);
+      background:linear-gradient(135deg,rgba(var(--accent-rgb),.09),rgba(9,15,28,.82) 48%);
+    }
+    section[data-panel-key="current-action"]::after{
+      content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;border-radius:0 3px 3px 0;
+      background:linear-gradient(180deg,var(--accent),var(--accent-2));
+      box-shadow:0 0 12px rgba(var(--accent-rgb),.65);
+    }
+
+    .panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid rgba(148,163,184,.12);min-width:0;cursor:pointer;transition:margin-bottom .25s ease,padding-bottom .25s ease,border-color .25s ease}
+    .panel-head h2{margin:0}
+    .panel-title{
+      display:inline-flex;align-items:center;gap:7px;
+      cursor:pointer;user-select:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+      color:#cbd5e1;font-size:11.5px;font-weight:780;letter-spacing:.09em;text-transform:uppercase;
+    }
+    .panel-title::before{
+      content:"";width:6px;height:6px;flex:0 0 6px;
+      border-right:1.8px solid var(--accent);border-bottom:1.8px solid var(--accent);
+      transform:rotate(45deg) translateY(-1px);
+      transition:transform .22s ease;
+      opacity:.9;
+    }
+    .panel-collapsed .panel-title::before{transform:rotate(-45deg)}
+    .panel-title:focus-visible{outline:1px solid var(--accent);outline-offset:3px;border-radius:3px}
+    .panel-head-meta{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;max-width:74%;overflow:hidden;white-space:nowrap}
+    .panel-head-meta .title-meta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650;font-size:12px;font-variant-numeric:tabular-nums}
+    .panel-head-meta .title-meta .meta-label{font-weight:500;color:var(--muted)}
+    .collapsed-only{display:none}
+    .panel-collapsed .collapsed-only{display:inline-flex}
+    .panel-collapsed .panel-head{margin-bottom:0;padding-bottom:0;border-bottom-color:transparent}
+    .panel-body{max-height:2600px;opacity:1;overflow:hidden;transition:max-height .28s ease,opacity .2s ease,margin-top .28s ease}
+    .panel-collapsed>.panel-body{max-height:0;opacity:0;pointer-events:none;margin-top:0}
+    #chatPanel .chat-log{max-height:290px;opacity:1;transition:max-height .28s ease,opacity .2s ease}
+    .panel-collapse-initializing .panel-head,.panel-collapse-initializing .panel-body,.panel-collapse-initializing #chatPanel .chat-log{transition:none!important}
+    h2{font-size:11.5px;line-height:1.2;margin:0 0 8px;color:#cbd5e1;font-weight:750;text-transform:uppercase;letter-spacing:.08em}
+    h3{font-size:11px;line-height:1.2;margin:0 0 7px;color:var(--accent);font-weight:750;letter-spacing:.08em;text-transform:uppercase}
+
+    dl{display:grid;grid-template-columns:minmax(84px,auto) 1fr;gap:6px 12px;margin:0}
+    dt{color:var(--muted);min-width:0;font-size:12px}
+    dd{margin:0;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;color:#e2e8f0}
+    a{color:var(--accent);text-decoration:none;overflow-wrap:anywhere}
+    a:hover{text-decoration:underline}
+
+    /* Esports Combat HUD */
+    .battle-panel{
+      border-color:rgba(251,113,133,.56);
+      background:linear-gradient(135deg,rgba(159,18,57,.32),rgba(15,23,42,.88) 48%,rgba(12,74,110,.26));
+      box-shadow:0 12px 36px rgba(0,0,0,.45),0 0 36px rgba(251,113,133,.2),inset 0 1px 0 rgba(251,113,133,.28);
+    }
+    .battle-panel[hidden]{display:none}
+    .battle-panel .panel-title{color:#fda4af}
+    .battle-panel .panel-title::before{border-color:#fb7185}
+    .battle-meta{
+      display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+      margin:0 0 11px;padding:6px 10px;border-radius:8px;
+      background:rgba(4,8,18,.56);border:1px solid rgba(251,113,133,.2);
+      color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;
+    }
+    .battle-meta span{display:inline-flex;align-items:baseline;gap:5px;min-width:0}
+    .battle-meta-divider{color:rgba(251,113,133,.4);font-weight:400}
+    .battle-meta strong{min-width:0;color:#ffe4e6;font:700 13px/1 var(--font-mono);overflow:hidden;text-overflow:ellipsis}
+    .battle-fighters{display:grid;grid-template-columns:minmax(0,1fr) 54px minmax(0,1fr);grid-template-rows:auto 12px auto;gap:7px 12px;align-items:center}
+    .fighter-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:4px}
+    .fighter-side{color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.05em}
+    .fighter-name{min-width:0;font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .fighter-summary{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0;font-variant-numeric:tabular-nums}
+    .fighter-summary-main{display:flex;align-items:baseline;gap:8px;min-width:0;overflow:hidden;white-space:nowrap}
+    .fighter-summary-main>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .fighter-summary-name{font-size:15px;font-weight:780;letter-spacing:.01em}
+    .fighter-summary-drop{color:var(--coin);font:700 12px/1 var(--font-mono);padding:2px 6px;border-radius:4px;background:rgba(251,191,36,.12);border:1px solid rgba(251,191,36,.24)}
+    .fighter-summary-state{color:var(--blue);font-size:12px;font-weight:600;white-space:nowrap}
+    .fighter-summary-hp{flex:0 0 auto;font:800 16px/1 var(--font-mono)}
+    .fighter-target-summary,.fighter-target-summary .fighter-summary-main{flex-direction:row-reverse}
+    .fighter-vs{
+      display:flex;grid-column:2;grid-row:1 / span 3;align-items:center;justify-content:center;
+      width:44px;height:44px;margin:0 auto;border-radius:12px;transform:rotate(45deg);
+      background:linear-gradient(135deg,rgba(244,63,94,.28),rgba(15,23,42,.92));
+      border:1px solid rgba(251,113,133,.6);
+      box-shadow:0 0 22px rgba(251,113,133,.32);
+    }
+    .fighter-vs::after{content:"VS";transform:rotate(-45deg);color:#fda4af;font:900 13px/1 var(--font-mono);letter-spacing:.08em}
+    .fighter-vs-text{display:none}
+    .hp-label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:2px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+    .hp-track{
+      height:12px;overflow:hidden;border-radius:999px;
+      background:rgba(15,23,42,.9);
+      border:1px solid rgba(255,255,255,.1);
+      box-shadow:inset 0 2px 6px rgba(0,0,0,.6);
+    }
+    .hp-fill{
+      height:100%;width:0;border-radius:inherit;
+      background:linear-gradient(90deg,#10b981,#34d399,#6ee7b7);
+      background-size:200% 100%;
+      box-shadow:0 0 14px rgba(52,211,153,.45);
+      transition:width .25s ease,background .25s ease;
+    }
+    .fighter-target-track .hp-fill{margin-left:auto}
+    .hp-fill.ok{background:linear-gradient(90deg,#059669,#34d399,#6ee7b7);box-shadow:0 0 14px rgba(52,211,153,.45)}
+    .hp-fill.warn{background:linear-gradient(90deg,#d97706,#fbbf24,#fde68a);box-shadow:0 0 14px rgba(251,191,36,.45)}
+    .hp-fill.bad{background:linear-gradient(90deg,#e11d48,#fb7185,#fda4af);box-shadow:0 0 16px rgba(251,113,133,.55)}
+    .fighter-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;font-size:12px;font-variant-numeric:tabular-nums}
+    .fighter-target-footer{flex-direction:row-reverse}
+    .fighter-stamina{display:inline-flex;align-items:center;min-width:0;color:#cbd5e1;font-family:var(--font-mono);white-space:nowrap}
+
+    .last-exit-panel{
+      border-color:rgba(56,189,248,.42);
+      background:linear-gradient(135deg,rgba(14,116,144,.22),rgba(10,16,30,.86));
+    }
+    .last-exit-panel[hidden]{display:none}
+    .last-exit-panel .panel-title{color:#7dd3fc}
+
+    .auth-panel{
+      border-color:rgba(251,191,36,.52);
+      background:linear-gradient(135deg,rgba(180,83,9,.22),rgba(10,16,30,.88));
+    }
+    .auth-panel[hidden]{display:none}
+    .auth-panel .panel-title{color:#fcd34d}
+    .auth-prompt{color:#cbd5e1;overflow-wrap:anywhere}
+    .auth-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+    textarea{width:100%;min-height:76px;margin-top:8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);font:12px/1.45 var(--font-mono);padding:9px;resize:vertical}
+    textarea:focus,input:focus{outline:none;border-color:rgba(var(--accent-rgb),.7);box-shadow:0 0 0 2px rgba(var(--accent-rgb),.16)}
+    input{font:inherit}
+    pre.auth-url{display:none;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--muted);padding:9px;max-height:120px;overflow:auto;font-family:var(--font-mono);font-size:11.5px}
+    .auth-message{min-height:18px;overflow-wrap:anywhere}
+
+    /* Holographic Tactical Radar Stage */
+    #mapPanel{
+      border-color:rgba(var(--accent-rgb),.34);
+      background:linear-gradient(165deg,rgba(8,17,34,.88),rgba(4,9,20,.86));
+      box-shadow:0 16px 40px rgba(0,0,0,.44),0 0 36px rgba(var(--accent-rgb),.12),inset 0 1px 0 rgba(var(--accent-rgb),.2);
+    }
+    .neo-radar-shell{
+      position:relative;
+      padding:12px;
+      border-radius:12px;
+      background:radial-gradient(circle at 50% 50%,rgba(var(--accent-rgb),.07),rgba(2,6,14,.72) 74%);
+      border:1px solid rgba(var(--accent-rgb),.16);
+    }
+    .neo-radar-corner{position:absolute;width:14px;height:14px;pointer-events:none;border-color:rgba(var(--accent-rgb),.75);border-style:solid}
+    .neo-rc-tl{top:6px;left:6px;border-width:2px 0 0 2px;border-radius:4px 0 0 0}
+    .neo-rc-tr{top:6px;right:6px;border-width:2px 2px 0 0;border-radius:0 4px 0 0}
+    .neo-rc-bl{bottom:6px;left:6px;border-width:0 0 2px 2px;border-radius:0 0 0 4px}
+    .neo-rc-br{bottom:6px;right:6px;border-width:0 2px 2px 0;border-radius:0 0 4px 0}
+    .neo-radar-hud-top,.neo-radar-hud-bottom{
+      display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+      font:600 11px/1.2 var(--font-mono);color:var(--muted);font-variant-numeric:tabular-nums;
+    }
+    .neo-radar-hud-top{margin-bottom:8px;padding:0 4px}
+    .neo-radar-hud-bottom{margin-top:8px;padding:0 4px}
+    .neo-radar-chip{
+      display:inline-flex;align-items:center;gap:6px;
+      padding:3px 9px;border-radius:6px;
+      background:rgba(4,9,20,.78);border:1px solid rgba(var(--accent-rgb),.22);
+      color:#cbd5e1;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    }
+    .neo-radar-chip strong{color:var(--accent);font-weight:700}
+    .map-stage{position:relative;width:min(100%,480px);aspect-ratio:1;margin:0 auto;touch-action:pan-y}
+    .map-canvas{display:block;width:100%;height:100%;aspect-ratio:1;filter:drop-shadow(0 0 18px rgba(var(--accent-rgb),.16))}
+    .map-fullscreen-toggle{
+      position:absolute;top:8px;right:8px;z-index:3;width:34px;height:34px;min-height:34px;padding:0;border-radius:10px;
+      display:inline-flex;align-items:center;justify-content:center;
+      background:rgba(5,10,22,.82);border:1px solid rgba(var(--accent-rgb),.36);color:var(--accent);
+      box-shadow:0 4px 16px rgba(0,0,0,.42),0 0 14px rgba(var(--accent-rgb),.16);
+    }
+    .map-fullscreen-toggle:hover{background:rgba(var(--accent-rgb),.18);color:#fff;border-color:rgba(var(--accent-rgb),.8)}
+    .map-fullscreen-toggle:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
+    .map-fullscreen-toggle svg{display:block;width:18px;height:18px;pointer-events:none}
+    .map-fullscreen-toggle[aria-pressed="false"] .map-collapse-icon,.map-fullscreen-toggle[aria-pressed="true"] .map-expand-icon{display:none}
+    body.map-page-fullscreen{overflow:hidden}
+    body.map-page-fullscreen #mapPanel{
+      position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;
+      width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;margin:0;
+      padding:clamp(12px,2vw,24px);border:0;border-radius:0;
+      background:radial-gradient(circle at 50% 50%,rgba(var(--accent-rgb),.12),#03060c 72%);
+      overflow:hidden;
+    }
+    body.map-page-fullscreen #mapPanel>.panel-body,body.map-page-fullscreen #mapPanel.panel-collapsed>.panel-body{
+      display:flex;flex:1;min-height:0;max-height:none;align-items:center;justify-content:center;overflow:hidden;opacity:1;pointer-events:auto;margin-top:0;
+    }
+    body.map-page-fullscreen #mapPanel .neo-radar-shell{width:min(100%,calc(100vh - 96px),calc(100dvh - 96px));max-width:940px}
+    body.map-page-fullscreen #mapPanel .map-stage{width:min(100%,calc(100vh - 170px),calc(100dvh - 170px));max-width:none}
+    .map-tooltip{
+      position:absolute;z-index:4;display:none;max-width:min(260px,82%);padding:8px 10px;
+      border:1px solid rgba(var(--accent-rgb),.55);border-radius:9px;
+      background:rgba(4,9,20,.94);backdrop-filter:blur(12px);
+      color:var(--text);font:500 12px/1.45 var(--font-sans);white-space:pre-line;pointer-events:none;
+      box-shadow:0 10px 28px rgba(0,0,0,.55),0 0 18px rgba(var(--accent-rgb),.22);
+    }
+    .map-tooltip.visible{display:block}
+
+    /* Nearby Radar Tables (UC-016: every column incl. last keeps padding-right) */
+    .nearby-panel{min-width:0}
+    .nearby-panel[hidden]{display:none}
+    .nearby-combined{display:grid;grid-template-columns:minmax(168px,.56fr) minmax(0,1.44fr);gap:12px;align-items:start;min-width:0}
+    .nearby-pane{min-width:0}
+    .nearby-players-pane{border-left:1px solid rgba(148,163,184,.16);padding-left:12px}
+    .nearby-list{display:grid;gap:0;min-width:0;max-height:260px;overflow-y:auto;scrollbar-gutter:stable}
+    .nearby-row{display:grid;align-items:center;gap:0;min-height:28px;padding:3px 0;border-bottom:1px solid rgba(148,163,184,.08);transition:background .15s ease}
+    .nearby-row:not(.nearby-head):hover{background:rgba(var(--accent-rgb),.06)}
+    .nearby-row:last-child{border-bottom:0}
+    .nearby-head{position:sticky;top:0;z-index:1;color:var(--muted);font-size:10.5px;font-weight:750;letter-spacing:.06em;text-transform:uppercase;background:rgba(9,15,28,.94);backdrop-filter:blur(8px)}
+    .nearby-summary .nearby-cell{grid-column:1/-1;color:var(--muted)}
+    .coin-row{grid-template-columns:minmax(58px,.95fr) minmax(50px,.6fr) minmax(60px,.65fr)}
+    .player-row{grid-template-columns:minmax(140px,2.55fr) minmax(52px,.58fr) minmax(52px,.58fr) minmax(54px,.56fr) minmax(64px,.68fr)}
+    .nearby-cell{box-sizing:border-box;min-width:0;padding-left:7px;padding-right:7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+    .nearby-row>.nearby-cell:nth-child(n+2){text-align:right;font-family:var(--font-mono);font-size:12px}
+    .distance-badge{font-variant-numeric:tabular-nums}
+    .range-attack{color:var(--green)}
+    .range-view{color:var(--blue)}
+
+    /* Target Highlight Bars */
+    .target-current,.target-route-next{position:relative;background:var(--target-bg);background-clip:padding-box;padding:3px 0;margin:0}
+    .target-current::before,.target-route-next::before{content:"";position:absolute;left:0;top:-1px;bottom:-1px;width:3px;background:var(--target-color);box-shadow:0 0 10px var(--target-color);pointer-events:none}
+    .target-current+.target-current::before,.target-current+.target-route-next::before,.target-route-next+.target-current::before,.target-route-next+.target-route-next::before{top:0}
+    .target-coin{--target-color:rgba(251,191,36,.9);--target-bg:rgba(251,191,36,.14)}
+    .target-afk{--target-color:rgba(52,211,153,.9);--target-bg:rgba(52,211,153,.13)}
+    .target-combat{--target-color:rgba(251,113,133,.92);--target-bg:rgba(251,113,133,.15)}
+    .target-remote-snapshot{--target-color:rgba(148,163,184,.92);--target-bg:rgba(148,163,184,.12)}
+    .target-flee{--target-color:rgba(56,189,248,.9);--target-bg:rgba(56,189,248,.14)}
+    .target-route-next.target-coin{--target-color:rgba(251,191,36,.5);--target-bg:rgba(251,191,36,.07)}
+    .target-bait{--target-color:rgba(251,191,36,.98);--target-bg:rgba(251,191,36,.18)}
+    .target-name{display:inline-flex;align-items:center;min-width:0;vertical-align:middle}
+    .target-current .target-name,.target-route-next .target-name{padding-left:8px}
+    .target-name-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .target-icon{display:inline-block;width:16px;height:16px;flex:0 0 16px;align-self:center;margin-right:5px;overflow:visible;vertical-align:middle;transform:translateY(1px);color:var(--target-color);fill:currentColor}
+    .target-icon-coin{transform:translateY(0)}
+
+    /* High Drop Leaderboard (UC-016: every column incl. last keeps padding-right) */
+    .high-drop-list{display:grid;gap:0;min-width:0}
+    .high-drop-row{display:grid;grid-template-columns:minmax(0,1.23fr) minmax(0,.46fr) minmax(0,.62fr) minmax(0,.82fr);gap:2px;align-items:center;min-height:28px;padding:3px 0;border-bottom:1px solid rgba(148,163,184,.08);transition:background .15s ease}
+    .high-drop-row:not(.high-drop-head):hover{background:rgba(var(--accent-rgb),.06)}
+    .high-drop-row:last-child{border-bottom:0}
+    .high-drop-head{position:sticky;top:0;z-index:1;color:var(--muted);font-size:10.5px;font-weight:750;letter-spacing:.06em;background:rgba(9,15,28,.95);backdrop-filter:blur(8px)}
+    .high-drop-cell{box-sizing:border-box;min-width:0;padding-right:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .high-drop-row>.high-drop-cell:nth-child(n+2){text-align:right;font-family:var(--font-mono);font-size:12px}
+    .high-drop-sort{display:inline-flex;align-items:center;justify-content:flex-end;gap:4px;width:100%;max-width:100%;min-height:0;padding:0;border:0;border-radius:0;background:transparent;color:inherit;font-size:inherit;font-weight:inherit;line-height:inherit;box-shadow:none}
+    .high-drop-sort:hover{border-color:transparent;color:var(--accent);box-shadow:none;transform:none}
+    .high-drop-sort:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
+    .high-drop-sort.active{color:var(--accent)}
+    .high-drop-sort.active::after{content:'';flex:0 0 auto;width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid var(--accent)}
+    .high-drop-name{display:flex;align-items:center;gap:6px;padding-left:2px}
+    .high-drop-name.online{color:var(--blue)}
+    .high-drop-name.self.online,.high-drop-values.self.online{color:var(--green);font-weight:700}
+    .high-drop-name.offline,.high-drop-name.unknown{color:var(--muted)}
+    .high-drop-values{color:var(--coin);font-variant-numeric:tabular-nums}
+    .high-drop-values.offline,.high-drop-values.unknown{color:var(--muted)}
+    .high-drop-values .high-drop-current{color:var(--coin)}
+    .high-drop-values .high-drop-delta{color:var(--text)}
+    .high-drop-values .high-drop-delta.positive{color:var(--red)}
+    .high-drop-values .high-drop-delta.negative{color:var(--green)}
+    .high-drop-balance-decimal{opacity:.58}
+    .high-drop-values.high-drop-current{color:var(--coin)}
+    .high-drop-values.high-drop-delta{color:var(--text)}
+    .high-drop-values.high-drop-delta.positive{color:var(--red)}
+    .high-drop-values.high-drop-delta.negative{color:var(--green)}
+    .high-drop-values.offline.high-drop-current,.high-drop-values.unknown.high-drop-current,.high-drop-values.offline.high-drop-delta,.high-drop-values.unknown.high-drop-delta{color:var(--muted)}
+
+    .player-insights-body{height:290px;overflow-y:auto;scrollbar-gutter:stable}
+
+    /* Player Memory Neon Badges */
+    .player-memory-list{display:flex;flex-wrap:wrap;gap:7px 6px;min-height:24px;align-items:center;align-content:flex-start}
+    .player-memory-name{
+      display:inline-flex;align-items:center;max-width:100%;height:27px;box-sizing:border-box;
+      padding:2px 9px;border:1px solid transparent;border-radius:7px;
+      font-size:12px;font-weight:620;line-height:1.3;
+      overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+      transition:transform .14s ease,box-shadow .16s ease,border-color .16s ease;
+    }
+    .player-memory-name:hover{transform:translateY(-1px)}
+    .player-memory-empty{color:var(--muted)}
+    .easy-kill-score-1{border-color:rgba(251,191,36,.36);background:rgba(251,191,36,.1);color:#fde68a}
+    .easy-kill-score-2{border-color:rgba(245,158,11,.56);background:rgba(245,158,11,.18);color:#fcd34d;box-shadow:0 0 10px rgba(245,158,11,.15)}
+    .easy-kill-score-3{border-color:rgba(251,146,60,.82);background:linear-gradient(135deg,rgba(245,158,11,.3),rgba(234,88,12,.26));color:#fef3c7;box-shadow:0 0 14px rgba(245,158,11,.26)}
+    .dynamic-whitelist-name{border-color:rgba(148,163,184,.48);background:rgba(226,232,240,.11);color:#e2e8f0;cursor:pointer}
+    .dynamic-whitelist-name:hover{border-color:rgba(var(--accent-rgb),.8);box-shadow:0 0 12px rgba(var(--accent-rgb),.24)}
+    .damage-player-name{border-color:rgba(251,113,133,.62);background:rgba(244,63,94,.18);color:#fecdd3;box-shadow:0 0 12px rgba(251,113,133,.18)}
+    .whitelist-meta-count{color:#cbd5e1}.easy-kill-meta-count{color:#fcd34d}.damage-meta-count{color:#fda4af}
+    .dynamic-whitelist-add{display:inline-flex;align-items:center;justify-content:center;flex:0 0 18px;width:18px;min-width:18px;max-width:18px;height:18px;min-height:18px;max-height:18px;box-sizing:border-box;padding:0;border:0;line-height:0;color:var(--accent);background:transparent;cursor:pointer;box-shadow:none}
+    .dynamic-whitelist-add:hover{color:#fff;box-shadow:none;transform:scale(1.14)}
+    .dynamic-whitelist-add svg{display:block;flex:0 0 16px;width:16px;height:16px;fill:currentColor}
+    .dynamic-whitelist-popover{position:fixed;z-index:20;display:flex;gap:6px;padding:8px;border:1px solid rgba(var(--accent-rgb),.65);border-radius:10px;background:rgba(6,11,24,.96);backdrop-filter:blur(14px);box-shadow:0 12px 30px rgba(0,0,0,.55),0 0 22px rgba(var(--accent-rgb),.2)}
+    .dynamic-whitelist-popover input{width:138px;min-height:28px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--text);padding:3px 8px}
+    .dynamic-whitelist-popover button{min-height:28px;padding:3px 9px}
+    .dynamic-whitelist-remove-popover{align-items:center;max-width:270px}
+    .dynamic-whitelist-remove-label{max-width:154px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);font-size:12px}
+    .dynamic-whitelist-remove-label.dynamic-whitelist-remove-error{color:var(--red)}
+    .dynamic-whitelist-remove-confirm{border-color:rgba(251,113,133,.7);color:var(--red)}
+
+    /* Cyber Comms Chat Terminal */
+    .chat-title-meta{display:inline-flex;align-items:center;gap:7px;min-width:0}
+    .chat-refresh-at{font-family:var(--font-mono);font-weight:500;letter-spacing:0;text-transform:none;white-space:nowrap}
+    .chat-kill-toggle{min-height:24px;padding:2px 8px;font-size:11px;line-height:1.2}
+    .chat-log{height:248px;overflow:auto;scrollbar-gutter:stable;padding-right:2px}
+    .chat-row{display:grid;grid-template-columns:42px minmax(64px,.62fr) minmax(0,1.38fr);gap:7px;align-items:start;padding:5px 4px;border-radius:6px;border-bottom:1px solid rgba(148,163,184,.08)}
+    .chat-row:hover{background:rgba(var(--accent-rgb),.04)}
+    .chat-row:last-child{border-bottom:0}
+    .chat-time{color:var(--muted);font:500 11px/1.3 var(--font-mono);font-variant-numeric:tabular-nums;transform:translateY(2px)}
+    .chat-author{min-width:0;color:var(--blue);font-weight:680;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .chat-text{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;color:#e2e8f0}
+    .chat-row.chat-kill{background:rgba(244,63,94,.07)}
+    .chat-row.chat-kill .chat-author,.chat-row.chat-kill .chat-text{color:#fda4af}
+    .chat-row.chat-system .chat-author,.chat-row.chat-system .chat-text{color:var(--accent)}
+    .chat-row.mine .chat-author{color:var(--green)}
+    .chat-row.chat-fold-summary{display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;background:rgba(148,163,184,.05);margin:3px 0}
+    .chat-fold-text{width:100%;color:var(--muted);font-size:11.5px;font-weight:500;text-align:center}
+    .chat-empty{display:flex;height:100%;align-items:center;justify-content:center;color:var(--muted)}
+    .chat-compose{display:flex;gap:7px;margin-top:9px}
+    .chat-compose input{flex:1;min-width:0;min-height:34px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--text);padding:6px 10px}
+    .chat-compose input:disabled{opacity:.55}
+    .chat-compose button{flex:0 0 auto}
+    .chat-compose .chat-collapse-toggle{min-width:54px}
+    .chat-hint{margin-top:6px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+    .chat-hint:empty{display:none}
+
+    /* Responsive Breakpoints */
+    @media (max-width:1260px){
+      .neo-kpi-strip{grid-template-columns:repeat(3,minmax(0,1fr))}
+      .neo-intel-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .neo-intel-grid>#chatPanel{grid-column:1 / -1}
+    }
+    @media (max-width:1020px){
+      .neo-arena{grid-template-columns:1fr}
+      .neo-sys-grid{grid-template-columns:1fr}
+    }
+    @media (max-width:760px){
+      .neo-kpi-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .neo-intel-grid{grid-template-columns:1fr}
+      .stats-grid{grid-template-columns:1fr}
+    }
+    @media (max-width:600px){
+      .nearby-combined{grid-template-columns:1fr}
+      .nearby-players-pane{border-left:0;border-top:1px solid rgba(148,163,184,.16);padding-left:0;padding-top:10px}
+    }
+    @media (max-width:520px){
+      main{padding:10px 10px 20px}
+      .neo-header{padding:10px 12px}
+      .neo-kpi-strip{grid-template-columns:1fr}
+      .player-row{grid-template-columns:minmax(80px,1fr) 42px 48px 56px 52px}
+      .coin-row{grid-template-columns:minmax(52px,.95fr) minmax(46px,.6fr) minmax(54px,.65fr)}
+      .nearby-cell{padding-left:5px;padding-right:5px}
+      .high-drop-row{grid-template-columns:minmax(0,.98fr) minmax(0,.44fr) minmax(0,.62fr) minmax(0,.8fr);gap:2px}
+      .high-drop-cell{padding-right:6px}
+      .battle-fighters{grid-template-columns:minmax(0,1fr) 36px minmax(0,1fr);column-gap:6px}
+      .fighter-vs{width:30px;height:30px;border-radius:8px}
+      .fighter-vs::after{font-size:10px}
+      .battle-meta{gap:6px;font-size:11px}
+      .battle-meta strong{font-size:11px}
+    }
+    @media (prefers-reduced-motion:reduce){
+      .neo-orb,.neo-emblem-ring,.neo-sync-bar.running,.status-dot.breathe,.neo-mode-dot{animation:none!important}
+      section,.neo-kpi,button,.neo-btn-link,.player-memory-name{transition:none!important}
+    }
+  `;
+}
+
+function renderBrowserlessWebPanelNeoBody() {
+  return `
+  <div class="neo-backdrop" aria-hidden="true">
+    <div class="neo-orb neo-orb-1"></div>
+    <div class="neo-orb neo-orb-2"></div>
+    <canvas id="neoAmbientCanvas"></canvas>
+  </div>
+  <main>
+    <header class="neo-header">
+      <div class="neo-brand">
+        <span class="neo-emblem" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 36 36" fill="none">
+            <circle cx="18" cy="18" r="14" stroke="currentColor" stroke-opacity=".35" stroke-width="1.5"/>
+            <circle cx="18" cy="18" r="8.5" stroke="currentColor" stroke-opacity=".55" stroke-width="1.2" stroke-dasharray="3 3"/>
+            <g class="neo-emblem-ring">
+              <path d="M18 4a14 14 0 0 1 12.12 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              <line x1="18" y1="18" x2="28" y2="11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </g>
+            <circle cx="18" cy="18" r="2.8" fill="currentColor"/>
+          </svg>
+        </span>
+        <div class="neo-brand-text">
+          <h1>囤囤鼠历险记Bot</h1>
+          <span class="neo-tag">NEO HUD</span>
+          <span id="neoLiveModeBadge" class="neo-mode-badge info"><span class="neo-mode-dot"></span><span id="neoLiveModeText">初始化</span></span>
+        </div>
+      </div>
+      <div class="neo-controls">
+        <div class="neo-sync-pill" title="每 3 秒自动同步（页面不可见时自动暂停）">
+          <span id="neoSyncLabel">SYNC</span>
+          <span class="neo-sync-track"><span id="neoSyncBar" class="neo-sync-bar"></span></span>
+        </div>
+        <div class="neo-theme-group" role="group" aria-label="配色主题">
+          <button type="button" class="neo-theme-dot" data-neo-theme="cyan" aria-label="赛博青蓝主题" aria-pressed="true" title="Cyber Cyan · 赛博青蓝"></button>
+          <button type="button" class="neo-theme-dot" data-neo-theme="emerald" aria-label="矩阵翠绿主题" aria-pressed="false" title="Matrix Emerald · 矩阵翠绿"></button>
+          <button type="button" class="neo-theme-dot" data-neo-theme="amber" aria-label="战术琥珀主题" aria-pressed="false" title="Amber Ops · 战术琥珀"></button>
+          <button type="button" class="neo-theme-dot" data-neo-theme="crimson" aria-label="霓虹绯红主题" aria-pressed="false" title="Crimson Phantom · 霓虹绯红"></button>
+        </div>
+        <button id="neoSweepToggle" class="neo-ctrl-btn" type="button" aria-pressed="true" title="切换雷达扫描光束">雷达扫描: 开</button>
+        <button id="neoFoldAllToggle" class="neo-ctrl-btn" type="button" title="一键折叠或展开全部面板">全部折叠</button>
+        <a id="panelSwitchLink" class="neo-btn-link neo-switch-classic" href="/" title="切换回原版经典界面">经典视图</a>
+      </div>
+    </header>
+
+    <div class="neo-kpi-strip" aria-label="核心实时遥测">
+      <div class="neo-kpi" data-jump-panel="account-status" tabindex="0" role="button">
+        <div class="neo-kpi-label"><span>账号与在线</span><span id="neoKpiOnlineTag" class="neo-kpi-tag">--</span></div>
+        <div class="neo-kpi-main"><span id="neoKpiAccountName">--</span><span id="neoKpiAuthPill" class="muted" style="font-size:12px">--</span></div>
+        <div class="neo-kpi-sub"><span id="neoKpiCoord">坐标 --</span></div>
+      </div>
+      <div class="neo-kpi" data-jump-panel="role-status" tabindex="0" role="button">
+        <div class="neo-kpi-label"><span>生命与 DROP</span><span class="neo-kpi-tag">VITAL</span></div>
+        <div class="neo-kpi-main"><span id="neoKpiHpVal">--</span><span id="neoKpiDropVal" class="coin">--</span></div>
+        <div class="neo-kpi-bar-track"><div id="neoKpiHpBar" class="neo-kpi-bar-fill"></div></div>
+      </div>
+      <div class="neo-kpi" data-jump-panel="role-status" tabindex="0" role="button">
+        <div class="neo-kpi-label"><span>体力池遥测</span><span class="neo-kpi-tag">STA</span></div>
+        <div class="neo-stamina-bars">
+          <div class="neo-stamina-row"><span class="muted">5s</span><span class="neo-st-track"><span id="neoKpiSta5Bar" class="neo-st-fill"></span></span><span id="neoKpiSta5Val">--</span></div>
+          <div class="neo-stamina-row"><span class="muted">1h</span><span class="neo-st-track"><span id="neoKpiSta1hBar" class="neo-st-fill"></span></span><span id="neoKpiSta1hVal">--</span></div>
+          <div class="neo-stamina-row"><span class="muted">1d</span><span class="neo-st-track"><span id="neoKpiSta1dBar" class="neo-st-fill"></span></span><span id="neoKpiSta1dVal">--</span></div>
+        </div>
+      </div>
+      <div class="neo-kpi" data-jump-panel="current-session" tabindex="0" role="button">
+        <div class="neo-kpi-label"><span id="neoKpiSessionLabel">本次游戏</span><span id="neoKpiSessionDur" class="neo-kpi-tag">--</span></div>
+        <div class="neo-kpi-main"><span id="neoKpiSessionCoins" class="coin">--</span><span id="neoKpiSessionKills" class="bad" style="font-size:13px">--</span></div>
+        <div class="neo-kpi-sub"><span id="neoKpiSessionSta">STA --</span></div>
+      </div>
+      <div class="neo-kpi" data-jump-panel="today-stats" tabindex="0" role="button">
+        <div class="neo-kpi-label"><span>今日累计</span><span id="neoKpiTodayDur" class="neo-kpi-tag">--</span></div>
+        <div class="neo-kpi-main"><span id="neoKpiTodayCoins" class="coin">--</span><span id="neoKpiTodayKills" class="bad" style="font-size:13px">--</span></div>
+        <div class="neo-kpi-sub"><span id="neoKpiTodaySta">STA --</span></div>
+      </div>
+      <div class="neo-kpi" data-jump-panel="program-status" tabindex="0" role="button">
+        <div class="neo-kpi-label"><span>网络与出口</span><span id="neoKpiNetMode" class="neo-kpi-tag">--</span></div>
+        <div class="neo-kpi-main"><span id="neoKpiNetLatency">--</span><span id="neoKpiNetLoss" class="muted" style="font-size:12px">--</span></div>
+        <div class="neo-kpi-sub"><span id="neoKpiSourceIp">出口 --</span></div>
+      </div>
+    </div>
+
+    <div id="neoAlerts" class="neo-alerts" hidden>
+      <section id="authPanel" class="auth-panel" data-panel-key="authorization" hidden>
+        <div class="panel-head">
+          <h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">授权</h2>
+          <div class="panel-head-meta"><span id="authState" class="pill">--</span></div>
+        </div>
+        <div class="panel-body">
+          <div id="authPrompt" class="auth-prompt">--</div>
+          <div class="auth-actions">
+            <button id="authBtn" type="button">获取授权链接</button>
+            <a id="authLink" href="#" target="_blank" rel="noreferrer"></a>
+          </div>
+          <pre id="authUrl" class="auth-url"></pre>
+          <textarea id="callbackInput" placeholder="粘贴授权后的游戏回调 URL、登录 JSON 或 approve cURL"></textarea>
+          <div class="auth-actions">
+            <button id="callbackBtn" type="button">提交回调</button>
+            <span id="authMessage" class="auth-message"></span>
+          </div>
+        </div>
+      </section>
+
+      <section id="battlePanel" class="battle-panel" data-panel-key="battle-status" hidden>
+        <div class="panel-head"><h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">战斗情况</h2><div class="panel-head-meta"><span id="battleTitleMeta" class="title-meta collapsed-only">--</span></div></div>
+        <div class="panel-body">
+          <div class="battle-meta">
+            <span>距离 <strong id="battleDistance">--</strong></span><b class="battle-meta-divider">|</b>
+            <span>开始 <strong id="battleStartedAt">--</strong></span><b class="battle-meta-divider">|</b>
+            <span>持续 <strong id="battleDuration">--</strong></span><b class="battle-meta-divider">|</b>
+            <span>移动 <strong id="battleMovementDistance">--</strong></span>
+          </div>
+          <div class="battle-fighters">
+            <div class="fighter-summary fighter-self-summary"><div class="fighter-summary-main"><span id="battleSelfName" class="fighter-summary-name">--</span><span id="battleSelfDrop" class="fighter-summary-drop">--</span></div><strong id="battleSelfHp" class="fighter-summary-hp">--</strong></div>
+            <div></div>
+            <div class="fighter-summary fighter-target-summary"><div class="fighter-summary-main"><span id="battleTargetName" class="fighter-summary-name">--</span><span id="battleTargetDrop" class="fighter-summary-drop">--</span></div><strong id="battleTargetHp" class="fighter-summary-hp">--</strong></div>
+            <div class="hp-track fighter-self-track"><div id="battleSelfHpFill" class="hp-fill"></div></div>
+            <div class="fighter-vs" aria-label="VS"><span class="fighter-vs-text">VS</span></div>
+            <div class="hp-track fighter-target-track"><div id="battleTargetHpFill" class="hp-fill"></div></div>
+            <div class="fighter-footer fighter-self-footer"><div id="battleSelfStamina" class="fighter-stamina">--</div><span id="battleSelfState" class="fighter-summary-state">--</span></div>
+            <div></div>
+            <div class="fighter-footer fighter-target-footer"><div id="battleTargetStamina" class="fighter-stamina">--</div><span id="battleTargetState" class="fighter-summary-state">--</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="lastExitPanel" class="last-exit-panel" data-panel-key="last-exit" hidden>
+        <div class="panel-head"><h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">上次退出</h2><div class="panel-head-meta"><span id="lastExitTitleMeta" class="title-meta collapsed-only">--</span></div></div>
+        <div class="panel-body"><dl id="lastExitDetails"></dl></div>
+      </section>
+    </div>
+
+    <div class="neo-arena">
+      <section id="mapPanel" data-panel-key="target-map">
+        <div class="panel-head"><h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">地图</h2><div class="panel-head-meta"><span id="mapTitleMeta" class="title-meta muted">--</span></div></div>
+        <div class="panel-body">
+          <div class="neo-radar-shell">
+            <span class="neo-radar-corner neo-rc-tl" aria-hidden="true"></span>
+            <span class="neo-radar-corner neo-rc-tr" aria-hidden="true"></span>
+            <span class="neo-radar-corner neo-rc-bl" aria-hidden="true"></span>
+            <span class="neo-radar-corner neo-rc-br" aria-hidden="true"></span>
+            <div class="neo-radar-hud-top">
+              <span id="neoRadarCoords" class="neo-radar-chip">POS <strong>--</strong></span>
+              <span id="neoRadarRanges" class="neo-radar-chip">RANGE <strong>--</strong></span>
+            </div>
+            <div id="mapStage" class="map-stage">
+              <canvas id="targetMap" class="map-canvas" width="480" height="480" aria-label="附近目标地图"></canvas>
+              <!--
+                Feather v4.29.2: maximize-2 / minimize-2 (size and accessibility attributes adapted).
+                https://github.com/feathericons/feather/tree/v4.29.2/icons
+                The MIT License (MIT)
+                Copyright (c) 2013-2023 Cole Bemis
+
+                Permission is hereby granted, free of charge, to any person obtaining a copy
+                of this software and associated documentation files (the "Software"), to deal
+                in the Software without restriction, including without limitation the rights
+                to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+                copies of the Software, and to permit persons to whom the Software is
+                furnished to do so, subject to the following conditions:
+
+                The above copyright notice and this permission notice shall be included in all
+                copies or substantial portions of the Software.
+
+                THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+                IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+                FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+                AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+                LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+                OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+                SOFTWARE.
+              -->
+              <button id="mapFullscreenToggle" class="map-fullscreen-toggle" type="button" aria-label="地图网页全屏" aria-pressed="false" title="地图网页全屏">
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                  <g class="map-expand-icon"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></g>
+                  <g class="map-collapse-icon"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></g>
+                </svg>
+              </button>
+              <div id="mapTooltip" class="map-tooltip" role="tooltip"></div>
+            </div>
+            <div class="neo-radar-hud-bottom">
+              <span id="neoRadarTargetChip" class="neo-radar-chip">LOCK <strong>--</strong></span>
+              <span id="neoRadarCountsChip" class="neo-radar-chip">SCAN <strong>--</strong></span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="neo-arena-side">
+        <section data-panel-key="current-action">
+          <div class="panel-head"><h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">当前动作</h2><div class="panel-head-meta"><span id="actionTitleMeta" class="title-meta collapsed-only">--</span></div></div>
+          <div class="panel-body"><dl id="actionDetails"></dl></div>
+        </section>
+
+        <div class="stats-grid">
+          <section data-panel-key="current-session">
+            <div class="panel-head"><h2 id="sessionPanelTitle" class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">本次游戏</h2><div class="panel-head-meta"><span id="sessionTitleMeta" class="title-meta">--</span></div></div>
+            <div class="panel-body"><dl id="currentSession"></dl></div>
+          </section>
+          <section data-panel-key="today-stats">
+            <div class="panel-head"><h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">今日累计</h2><div class="panel-head-meta"><span id="todayTitleMeta" class="title-meta">--</span></div></div>
+            <div class="panel-body"><dl id="todayStats"></dl></div>
+          </section>
+        </div>
+
+        <section id="nearbyGrid" class="nearby-panel" data-panel-key="nearby-info" hidden>
+          <div class="panel-head"><h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">附近信息</h2><div class="panel-head-meta"><span id="nearbyTitleMeta" class="title-meta">--</span></div></div>
+          <div class="panel-body">
+            <div class="nearby-combined">
+              <div class="nearby-pane nearby-coins-pane">
+                <h3>金币雷达</h3>
+                <div id="nearbyCoins" class="nearby-list"></div>
+              </div>
+              <div class="nearby-pane nearby-players-pane">
+                <h3>玩家雷达</h3>
+                <div id="nearbyPlayers" class="nearby-list"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div class="neo-intel-grid">
+      <section data-panel-key="high-drop-players">
+        <div class="panel-head"><h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">Drop排行</h2><div class="panel-head-meta"><span id="highDropTitleMeta" class="title-meta">--</span></div></div>
+        <div class="panel-body player-insights-body"><div id="highDropPlayers" class="high-drop-list"></div></div>
+      </section>
+
+      <section data-panel-key="player-memory">
+        <div class="panel-head"><h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">玩家记录</h2><div class="panel-head-meta"><span id="playerMemoryTitleMeta" class="title-meta">--</span></div></div>
+        <div class="panel-body player-insights-body">
+          <div id="playerMemoryPlayers" class="player-memory-list"></div>
+        </div>
+      </section>
+
+      <section id="chatPanel" data-panel-key="game-chat">
+        <div class="panel-head chat-head">
+          <h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">游戏聊天</h2>
+          <div class="panel-head-meta">
+            <span id="chatRefreshAt" class="chat-refresh-at title-meta muted">--</span>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div id="chatLog" class="chat-log"><div class="chat-empty">等待聊天快照</div></div>
+          <form id="chatForm" class="chat-compose">
+            <button id="chatCollapseToggle" class="chat-collapse-toggle" type="button" aria-expanded="false">展开</button>
+            <input id="chatInput" maxlength="240" autocomplete="off" placeholder="输入游戏聊天消息">
+            <button id="chatSendBtn" type="submit" disabled>离线</button>
+          </form>
+          <div id="chatHint" class="chat-hint muted" aria-live="polite"></div>
+        </div>
+      </section>
+    </div>
+
+    <div class="neo-sys-grid">
+      <section data-panel-key="program-status">
+        <div class="panel-head"><h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">程序状态</h2><div class="panel-head-meta"><span id="programRefreshMeta" class="title-meta muted">--</span></div></div>
+        <div class="panel-body">
+          <dl>
+            <dt>网页版本</dt><dd id="webVersion">${BROWSERLESS_WEB_PANEL_VERSION}</dd>
+            <dt>刷新时间</dt><dd id="stamp">--</dd>
+            <dt>当前出口</dt><dd id="sourceIp">--</dd>
+            <dt>最近预检时间</dt><dd id="sourceIpProbeLastAt">--</dd>
+            <dt>最近预检结果</dt><dd id="sourceIpProbeLastResult">--</dd>
+            <dt>下次预检时间</dt><dd id="sourceIpProbeNextAt">--</dd>
+            <dt>网络监控</dt><dd id="transportHealthMode">--</dd>
+            <dt>实时延迟</dt><dd id="transportLatency">--</dd>
+            <dt>本地排队</dt><dd id="transportQueue">--</dd>
+            <dt>指令延迟</dt><dd id="transportCommandLatency">--</dd>
+            <dt>帧丢失（推断）</dt><dd id="transportFrameLoss">--</dd>
+          </dl>
+        </div>
+      </section>
+
+      <section data-panel-key="account-status">
+        <div class="panel-head"><h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">账号状态</h2><div class="panel-head-meta"><span id="accountTitleMeta" class="title-meta muted">--</span></div></div>
+        <div class="panel-body"><dl id="accountStatus"></dl></div>
+      </section>
+
+      <section data-panel-key="role-status">
+        <div class="panel-head"><h2 class="panel-title" data-panel-title role="button" tabindex="0" aria-expanded="true">角色状态</h2><div class="panel-head-meta"><span id="roleTitleMeta" class="title-meta muted">--</span></div></div>
+        <div class="panel-body"><dl id="roleStatus"></dl></div>
+      </section>
+    </div>
+  </main>`;
+}
+
+function renderBrowserlessWebPanelNeoExtensionScript() {
+  return `
+    // === NEO TACTICAL HUD ENGINE ===
+    const NEO_THEME_KEY = 'graspRatBrowserlessNeoThemeV1';
+    const NEO_SWEEP_KEY = 'graspRatBrowserlessNeoSweepV1';
+    const NEO_THEMES = {
+      cyan: '34,211,238',
+      emerald: '52,211,153',
+      amber: '251,191,36',
+      crimson: '251,113,133'
+    };
+    let neoTheme = 'cyan';
+    let neoAccentRgb = NEO_THEMES.cyan;
+    let neoRadarSweepEnabled = true;
+    let neoLastRadarScene = null;
+    let neoLastRadarMarkers = [];
+    let neoSweepFrame = 0;
+    let neoAmbientFrame = 0;
+    let neoAmbientNodes = [];
+
+    function neoMotionAllowed() {
+      return mapMotionAnimationAllowed();
+    }
+    function neoSweepAngleNow() {
+      const now = mapAnimationNow();
+      return ((now % 5200) / 5200) * Math.PI * 2 - Math.PI / 2;
+    }
+    function applyNeoTheme(themeName) {
+      const next = Object.prototype.hasOwnProperty.call(NEO_THEMES, themeName) ? themeName : 'cyan';
+      neoTheme = next;
+      neoAccentRgb = NEO_THEMES[next];
+      if (next === 'cyan') {
+        document.documentElement.removeAttribute('data-neo-theme');
+      } else {
+        document.documentElement.setAttribute('data-neo-theme', next);
+      }
+      document.querySelectorAll('.neo-theme-dot[data-neo-theme]').forEach(btn => {
+        btn.setAttribute('aria-pressed', btn.dataset.neoTheme === next ? 'true' : 'false');
+      });
+      try { localStorage.setItem(NEO_THEME_KEY, next); } catch (_) {}
+      if (neoLastRadarScene) paintNeoTargetMapScene(neoLastRadarScene, neoLastRadarMarkers);
+    }
+    function syncNeoSweepButton() {
+      const btn = document.getElementById('neoSweepToggle');
+      if (!btn) return;
+      btn.setAttribute('aria-pressed', neoRadarSweepEnabled ? 'true' : 'false');
+      btn.textContent = neoRadarSweepEnabled ? '雷达扫描: 开' : '雷达扫描: 关';
+    }
+    function syncNeoFoldAllButton() {
+      const btn = document.getElementById('neoFoldAllToggle');
+      if (!btn) return;
+      const panels = Array.from(document.querySelectorAll('section[data-panel-key]')).filter(p => !p.hidden);
+      const anyOpen = panels.some(p => !p.classList.contains('panel-collapsed'));
+      btn.textContent = anyOpen ? '全部折叠' : '全部展开';
+      btn.dataset.nextFold = anyOpen ? 'collapse' : 'expand';
+    }
+    function drawNeoMapBase(context, size, attackRange, visibleRange, sweepAngle) {
+      const center = size / 2;
+      const radius = Math.max(1, center - 6);
+      const rgb = neoAccentRgb;
+      context.save();
+      context.beginPath();
+      context.arc(center, center, radius, 0, Math.PI * 2);
+      context.clip();
+
+      const bgGrad = context.createRadialGradient(center, center, radius * 0.04, center, center, radius);
+      bgGrad.addColorStop(0, 'rgba(11,22,42,.96)');
+      bgGrad.addColorStop(0.62, 'rgba(6,13,26,.97)');
+      bgGrad.addColorStop(1, 'rgba(3,7,15,.99)');
+      context.fillStyle = bgGrad;
+      context.fillRect(0, 0, size, size);
+
+      // Subtle concentric distance rings + meter markers
+      const rings = [0.25, 0.5, 0.75];
+      context.lineWidth = 1;
+      for (const frac of rings) {
+        const rr = radius * frac;
+        context.strokeStyle = 'rgba(' + rgb + ',.14)';
+        context.beginPath();
+        context.arc(center, center, rr, 0, Math.PI * 2);
+        context.stroke();
+        if (visibleRange > 100) {
+          const meters = Math.round((visibleRange * frac) / 100);
+          context.fillStyle = 'rgba(' + rgb + ',.42)';
+          context.font = '600 9.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
+          context.textAlign = 'left';
+          context.textBaseline = 'bottom';
+          context.fillText(meters + 'm', center + 4, center - rr - 2);
+        }
+      }
+
+      // Main + diagonal tactical crosshairs
+      context.strokeStyle = 'rgba(' + rgb + ',.13)';
+      context.beginPath();
+      context.moveTo(center, center - radius);
+      context.lineTo(center, center + radius);
+      context.moveTo(center - radius, center);
+      context.lineTo(center + radius, center);
+      context.stroke();
+      const diag = radius * Math.SQRT1_2;
+      context.strokeStyle = 'rgba(' + rgb + ',.065)';
+      context.beginPath();
+      context.moveTo(center - diag, center - diag);
+      context.lineTo(center + diag, center + diag);
+      context.moveTo(center + diag, center - diag);
+      context.lineTo(center - diag, center + diag);
+      context.stroke();
+
+      // Attack range perimeter with subtle crimson tactical tint
+      if (attackRange > 0 && visibleRange > attackRange) {
+        const atkR = radius * attackRange / visibleRange;
+        const atkGrad = context.createRadialGradient(center, center, 0, center, center, atkR);
+        atkGrad.addColorStop(0, 'rgba(251,113,133,.03)');
+        atkGrad.addColorStop(0.82, 'rgba(251,113,133,.055)');
+        atkGrad.addColorStop(1, 'rgba(251,113,133,.12)');
+        context.fillStyle = atkGrad;
+        context.beginPath();
+        context.arc(center, center, atkR, 0, Math.PI * 2);
+        context.fill();
+
+        context.setLineDash([5, 4]);
+        context.strokeStyle = 'rgba(251,113,133,.72)';
+        context.lineWidth = 1.25;
+        context.beginPath();
+        context.arc(center, center, atkR, 0, Math.PI * 2);
+        context.stroke();
+        context.setLineDash([]);
+      }
+
+      // Rotating translucent radar sweep wedge
+      if (neoRadarSweepEnabled && Number.isFinite(sweepAngle)) {
+        const slices = 16;
+        const wedgeSpan = 0.88;
+        for (let i = 0; i < slices; i += 1) {
+          const t0 = i / slices;
+          const t1 = (i + 1) / slices;
+          const a0 = sweepAngle - wedgeSpan * (1 - t0);
+          const a1 = sweepAngle - wedgeSpan * (1 - t1);
+          context.fillStyle = 'rgba(' + rgb + ',' + (0.012 + t1 * t1 * 0.14).toFixed(4) + ')';
+          context.beginPath();
+          context.moveTo(center, center);
+          context.arc(center, center, radius, a0, a1);
+          context.closePath();
+          context.fill();
+        }
+        context.strokeStyle = 'rgba(' + rgb + ',.72)';
+        context.lineWidth = 1.5;
+        context.beginPath();
+        context.moveTo(center, center);
+        context.lineTo(center + Math.cos(sweepAngle) * radius, center + Math.sin(sweepAngle) * radius);
+        context.stroke();
+      }
+      context.restore();
+
+      // 36-tick azimuth compass ring
+      context.save();
+      for (let deg = 0; deg < 360; deg += 10) {
+        const rad = (deg - 90) * Math.PI / 180;
+        const major = deg % 90 === 0;
+        const mid = deg % 30 === 0;
+        const inner = radius - (major ? 7 : (mid ? 5 : 3));
+        context.strokeStyle = major
+          ? 'rgba(' + rgb + ',.78)'
+          : (mid ? 'rgba(' + rgb + ',.42)' : 'rgba(148,163,184,.24)');
+        context.lineWidth = major ? 1.5 : 1;
+        context.beginPath();
+        context.moveTo(center + Math.cos(rad) * inner, center + Math.sin(rad) * inner);
+        context.lineTo(center + Math.cos(rad) * radius, center + Math.sin(rad) * radius);
+        context.stroke();
+      }
+      // Outer holographic bezel
+      context.strokeStyle = 'rgba(' + rgb + ',.2)';
+      context.lineWidth = 4;
+      context.beginPath();
+      context.arc(center, center, radius + 1.5, 0, Math.PI * 2);
+      context.stroke();
+
+      context.strokeStyle = 'rgba(' + rgb + ',.72)';
+      context.lineWidth = 1.4;
+      context.beginPath();
+      context.arc(center, center, radius, 0, Math.PI * 2);
+      context.stroke();
+      context.restore();
+      return { center, radius };
+    }
+    function drawNeoMapTrails(context, scene, markers, frame, progress = 1, retractProgress = progress) {
+      const camera = interpolateMapCamera(mapTrailCamera(scene, frame), scene.previousTrailCamera, progress);
+      if (!camera) return;
+      const geometry = renderedMapTrailGeometry(scene, markers, frame, camera, progress);
+      const retract = renderedMapTrailRetractGeometry(scene, camera, retractProgress);
+      context.save();
+      context.lineCap = 'round';
+      context.lineJoin = 'round';
+      for (const entry of geometry.values()) {
+        context.strokeStyle = entry.color;
+        context.lineWidth = MAP_TRAIL_LINE_WIDTH + 3;
+        context.globalAlpha = entry.opacity * 0.24;
+        strokeMapTrailPaths(context, entry.paths);
+        context.lineWidth = MAP_TRAIL_LINE_WIDTH;
+        context.globalAlpha = Math.min(1, entry.opacity * 1.15);
+        strokeMapTrailPaths(context, entry.paths);
+      }
+      for (const entry of retract) {
+        context.strokeStyle = entry.color;
+        context.lineWidth = MAP_TRAIL_LINE_WIDTH + 2.5;
+        context.globalAlpha = entry.opacity * 0.2;
+        strokeMapTrailPaths(context, entry.paths);
+        context.lineWidth = MAP_TRAIL_LINE_WIDTH;
+        context.globalAlpha = entry.opacity;
+        strokeMapTrailPaths(context, entry.paths);
+      }
+      context.restore();
+    }
+    function drawNeoMapTargetPath(context, center, markers, color, dashed = false) {
+      if (!markers.length) return;
+      context.save();
+      context.lineCap = 'round';
+      context.lineJoin = 'round';
+      if (dashed) context.setLineDash([6, 4]);
+      context.strokeStyle = color;
+      context.globalAlpha = dashed ? 0.2 : 0.28;
+      context.lineWidth = dashed ? 2.6 : 3.6;
+      context.beginPath();
+      context.moveTo(center, center);
+      for (const marker of markers) context.lineTo(marker.px, marker.py);
+      context.stroke();
+
+      context.globalAlpha = dashed ? 0.85 : 0.96;
+      context.lineWidth = dashed ? 1.15 : 1.45;
+      context.beginPath();
+      context.moveTo(center, center);
+      for (const marker of markers) context.lineTo(marker.px, marker.py);
+      context.stroke();
+      context.setLineDash([]);
+      context.restore();
+    }
+    function drawNeoLockReticle(context, marker, nowMs) {
+      const r = marker.radius + 7.5;
+      const rot = (nowMs % 3600) / 3600 * Math.PI * 2;
+      const pulse = 0.72 + 0.28 * Math.sin(nowMs / 240);
+      context.save();
+      context.translate(marker.px, marker.py);
+      // Soft target aura
+      const aura = context.createRadialGradient(0, 0, marker.radius * 0.4, 0, 0, r + 6);
+      aura.addColorStop(0, marker.color);
+      aura.addColorStop(1, 'rgba(0,0,0,0)');
+      context.globalAlpha = 0.24 * pulse;
+      context.fillStyle = aura;
+      context.beginPath();
+      context.arc(0, 0, r + 6, 0, Math.PI * 2);
+      context.fill();
+
+      // Rotating 4-corner lock bracket
+      context.rotate(rot);
+      context.globalAlpha = 0.92;
+      context.strokeStyle = marker.color;
+      context.lineWidth = 1.5;
+      const arcSpan = 0.46;
+      for (let q = 0; q < 4; q += 1) {
+        const start = q * (Math.PI / 2) - arcSpan / 2;
+        context.beginPath();
+        context.arc(0, 0, r, start, start + arcSpan);
+        context.stroke();
+      }
+      context.restore();
+    }
+    function drawNeoMapMarker(context, marker, nowMs) {
+      context.save();
+      if (marker.selected || marker.role === 'primary') {
+        drawNeoLockReticle(context, marker, nowMs);
+      } else if (marker.kind === 'coin') {
+        const halo = context.createRadialGradient(marker.px, marker.py, 0.5, marker.px, marker.py, marker.radius + 6);
+        halo.addColorStop(0, 'rgba(251,191,36,.42)');
+        halo.addColorStop(1, 'rgba(251,191,36,0)');
+        context.fillStyle = halo;
+        context.beginPath();
+        context.arc(marker.px, marker.py, marker.radius + 6, 0, Math.PI * 2);
+        context.fill();
+      }
+      if (marker.direction) {
+        context.fillStyle = marker.color;
+        context.globalAlpha = 0.35;
+        traceMapDirectionArrow(context, { ...marker, radius: marker.radius + 1.2 });
+        context.fill();
+        context.globalAlpha = 1;
+        traceMapDirectionArrow(context, marker);
+        context.fill();
+      }
+      context.fillStyle = marker.color;
+      context.beginPath();
+      context.arc(marker.px, marker.py, marker.radius, 0, Math.PI * 2);
+      context.fill();
+      context.strokeStyle = 'rgba(3,7,15,.85)';
+      context.lineWidth = 1.1;
+      context.stroke();
+
+      if (marker.invulnerable) {
+        context.strokeStyle = '#38bdf8';
+        context.lineWidth = 2;
+        context.beginPath();
+        context.arc(marker.px, marker.py, marker.radius + 2.6, 0, Math.PI * 2);
+        context.stroke();
+        context.strokeStyle = 'rgba(56,189,248,.38)';
+        context.lineWidth = 1.2;
+        context.beginPath();
+        context.arc(marker.px, marker.py, marker.radius + 5.2, 0, Math.PI * 2);
+        context.stroke();
+      }
+      context.restore();
+    }
+    function drawNeoMapLabel(context, marker, size) {
+      if (!marker.label) return;
+      context.save();
+      const font = (marker.targetRole || marker.selected ? '700 ' : '600 ') + '11px system-ui,-apple-system,Segoe UI,sans-serif';
+      context.font = font;
+      const metrics = context.measureText(marker.label);
+      const textWidth = Math.ceil(metrics.width);
+      const textHeight = Math.max(12, Math.ceil((metrics.actualBoundingBoxAscent || 8) + (metrics.actualBoundingBoxDescent || 3)));
+      const padX = 6;
+      const padY = 3;
+      const boxW = textWidth + padX * 2;
+      const boxH = textHeight + padY * 2;
+      const leftSide = marker.px < marker.mapCenter;
+      const topSide = marker.py < marker.mapCenter;
+      const gap = marker.radius + 7;
+      const edgePadding = 4;
+      let x = leftSide ? marker.px - gap - boxW : marker.px + gap;
+      let y = topSide ? marker.py - gap - boxH : marker.py + gap;
+      x = Math.max(edgePadding, Math.min(size - edgePadding - boxW, x));
+      y = Math.max(edgePadding, Math.min(size - edgePadding - boxH, y));
+
+      const tone = marker.targetRole === 'combat'
+        ? '#fb7185'
+        : (marker.targetRole === 'afk'
+          ? '#34d399'
+          : (marker.targetRole === 'remote-snapshot'
+            ? '#94a3b8'
+            : (marker.kind === 'coin' ? '#fbbf24' : '#f1f5f9')));
+
+      const r = 5;
+      context.beginPath();
+      context.moveTo(x + r, y);
+      context.lineTo(x + boxW - r, y);
+      context.quadraticCurveTo(x + boxW, y, x + boxW, y + r);
+      context.lineTo(x + boxW, y + boxH - r);
+      context.quadraticCurveTo(x + boxW, y + boxH, x + boxW - r, y + boxH);
+      context.lineTo(x + r, y + boxH);
+      context.quadraticCurveTo(x, y + boxH, x, y + boxH - r);
+      context.lineTo(x, y + r);
+      context.quadraticCurveTo(x, y, x + r, y);
+      context.closePath();
+
+      context.fillStyle = 'rgba(4,9,20,.88)';
+      context.fill();
+      context.strokeStyle = tone;
+      context.globalAlpha = marker.selected || marker.targetRole ? 0.72 : 0.34;
+      context.lineWidth = 1;
+      context.stroke();
+
+      context.globalAlpha = 1;
+      context.textAlign = 'left';
+      context.textBaseline = 'top';
+      context.fillStyle = tone;
+      context.fillText(marker.label, x + padX, y + padY);
+      context.restore();
+    }
+    function paintNeoTargetMapScene(scene, markers) {
+      const { context, size, status, visibleRange, attackRange, emptyReason } = scene;
+      const lineProgress = Number.isFinite(Number(scene.lineProgress)) ? Number(scene.lineProgress) : 1;
+      const trailRetractProgress = Number.isFinite(Number(scene.trailRetractProgress))
+        ? Number(scene.trailRetractProgress)
+        : lineProgress;
+      const nowMs = mapAnimationNow();
+      const sweepAngle = neoRadarSweepEnabled && neoMotionAllowed() ? neoSweepAngleNow() : null;
+      context.clearRect(0, 0, size, size);
+      const frame = drawNeoMapBase(context, size, attackRange, visibleRange || 1, sweepAngle);
+
+      context.save();
+      context.beginPath();
+      context.arc(frame.center, frame.center, frame.radius, 0, Math.PI * 2);
+      context.clip();
+
+      drawNeoMapTrails(context, scene, markers, frame, lineProgress, trailRetractProgress);
+      const coinMarkers = markers.filter(marker => marker.kind === 'coin');
+      const routeMarkers = coinMarkers.filter(marker => marker.routeOrder > 0).sort((a, b) => a.routeOrder - b.routeOrder);
+      drawNeoMapTargetPath(
+        context,
+        frame.center,
+        routeMarkers.length ? routeMarkers : coinMarkers.filter(marker => marker.selected),
+        '#fbbf24',
+        false
+      );
+      for (const entry of mapTargetLineEntries(status, markers, scene, frame)) {
+        drawNeoMapTargetPath(
+          context,
+          frame.center,
+          [interpolateMapTargetLinePoint(entry, scene, lineProgress)],
+          entry.color,
+          entry.dashed
+        );
+      }
+      for (const marker of markers.filter(marker => !marker.selected)) drawNeoMapMarker(context, marker, nowMs);
+      for (const marker of markers.filter(marker => marker.selected)) drawNeoMapMarker(context, marker, nowMs);
+
+      // Glowing Self Center Beacon
+      const selfPulse = 0.72 + 0.28 * Math.sin(nowMs / 320);
+      const selfGlow = context.createRadialGradient(frame.center, frame.center, 1, frame.center, frame.center, 14);
+      selfGlow.addColorStop(0, 'rgba(' + neoAccentRgb + ',' + (0.45 * selfPulse).toFixed(3) + ')');
+      selfGlow.addColorStop(1, 'rgba(' + neoAccentRgb + ',0)');
+      context.fillStyle = selfGlow;
+      context.beginPath();
+      context.arc(frame.center, frame.center, 14, 0, Math.PI * 2);
+      context.fill();
+
+      drawNeoMapMarker(context, {
+        px: frame.center,
+        py: frame.center,
+        radius: 5.2,
+        color: '#f8fafc',
+        direction: mapVelocity(status.self?.vx, status.self?.vy),
+        invulnerable: Boolean(status.game?.inGame && Number(status.self?.invulnerableRemainingMs) > 0)
+      }, nowMs);
+      context.restore();
+
+      for (const marker of markers.filter(marker => marker.label && !marker.selected && !marker.targetRole)) drawNeoMapLabel(context, marker, size);
+      for (const marker of markers.filter(marker => marker.label && (marker.selected || marker.targetRole))) drawNeoMapLabel(context, marker, size);
+
+      mapHitTargets = markers;
+      if (emptyReason) {
+        context.save();
+        context.font = '600 12px system-ui,-apple-system,Segoe UI,sans-serif';
+        const badgeW = Math.max(128, Math.ceil(context.measureText(emptyReason).width) + 28);
+        const bx = frame.center - badgeW / 2;
+        const by = frame.center + 16;
+        const bh = 26;
+        const br = 8;
+        context.beginPath();
+        context.moveTo(bx + br, by);
+        context.lineTo(bx + badgeW - br, by);
+        context.quadraticCurveTo(bx + badgeW, by, bx + badgeW, by + br);
+        context.lineTo(bx + badgeW, by + bh - br);
+        context.quadraticCurveTo(bx + badgeW, by + bh, bx + badgeW - br, by + bh);
+        context.lineTo(bx + br, by + bh);
+        context.quadraticCurveTo(bx, by + bh, bx, by + bh - br);
+        context.lineTo(bx, by + br);
+        context.quadraticCurveTo(bx, by, bx + br, by);
+        context.closePath();
+        context.fillStyle = 'rgba(4,9,20,.88)';
+        context.fill();
+        context.strokeStyle = 'rgba(' + neoAccentRgb + ',.45)';
+        context.lineWidth = 1;
+        context.stroke();
+        context.fillStyle = '#e2e8f0';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText(emptyReason, frame.center, by + bh / 2);
+        context.restore();
+      }
+      neoLastRadarScene = { ...scene, lineProgress: 1, trailRetractProgress: 1 };
+      neoLastRadarMarkers = markers;
+      syncNeoAmbientAndSweep();
+    }
+    function stopNeoSweepLoop() {
+      if (neoSweepFrame && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(neoSweepFrame);
+      }
+      neoSweepFrame = 0;
+    }
+    function startNeoSweepLoop() {
+      if (neoSweepFrame || !neoRadarSweepEnabled || !neoLastRadarScene || !neoMotionAllowed()) return;
+      const step = () => {
+        neoSweepFrame = 0;
+        if (!neoRadarSweepEnabled || !neoLastRadarScene || !neoMotionAllowed()) return;
+        if (!mapAnimationFrame) {
+          paintNeoTargetMapScene(neoLastRadarScene, neoLastRadarMarkers);
+        }
+        neoSweepFrame = requestAnimationFrame(step);
+      };
+      neoSweepFrame = requestAnimationFrame(step);
+    }
+    function stopNeoAmbientLoop() {
+      if (neoAmbientFrame && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(neoAmbientFrame);
+      }
+      neoAmbientFrame = 0;
+    }
+    function startNeoAmbientLoop() {
+      const canvas = document.getElementById('neoAmbientCanvas');
+      if (!canvas || neoAmbientFrame || !neoMotionAllowed()) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const resize = () => {
+        const w = Math.max(320, window.innerWidth || 1280);
+        const h = Math.max(240, window.innerHeight || 800);
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+      };
+      resize();
+      if (!neoAmbientNodes.length) {
+        for (let i = 0; i < 28; i += 1) {
+          neoAmbientNodes.push({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height,
+            vx: (Math.random() - 0.5) * 0.28,
+            vy: (Math.random() - 0.5) * 0.24,
+            r: 1 + Math.random() * 1.6
+          });
+        }
+      }
+      let lastTick = 0;
+      const step = ts => {
+        neoAmbientFrame = 0;
+        if (!neoMotionAllowed()) return;
+        if (ts - lastTick >= 33) {
+          lastTick = ts;
+          resize();
+          const w = canvas.width;
+          const h = canvas.height;
+          ctx.clearRect(0, 0, w, h);
+          const rgb = neoAccentRgb;
+          for (let i = 0; i < neoAmbientNodes.length; i += 1) {
+            const p = neoAmbientNodes[i];
+            p.x += p.vx;
+            p.y += p.vy;
+            if (p.x < -10) p.x = w + 10;
+            if (p.x > w + 10) p.x = -10;
+            if (p.y < -10) p.y = h + 10;
+            if (p.y > h + 10) p.y = -10;
+            ctx.fillStyle = 'rgba(' + rgb + ',.38)';
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+            ctx.fill();
+            for (let j = i + 1; j < neoAmbientNodes.length; j += 1) {
+              const q = neoAmbientNodes[j];
+              const d = Math.hypot(p.x - q.x, p.y - q.y);
+              if (d < 135) {
+                ctx.strokeStyle = 'rgba(' + rgb + ',' + ((1 - d / 135) * 0.12).toFixed(4) + ')';
+                ctx.lineWidth = 0.8;
+                ctx.beginPath();
+                ctx.moveTo(p.x, p.y);
+                ctx.lineTo(q.x, q.y);
+                ctx.stroke();
+              }
+            }
+          }
+        }
+        neoAmbientFrame = requestAnimationFrame(step);
+      };
+      neoAmbientFrame = requestAnimationFrame(step);
+    }
+    function syncNeoAmbientAndSweep() {
+      if (isPageVisibleForRefresh() && neoMotionAllowed()) {
+        if (neoRadarSweepEnabled && neoLastRadarScene) startNeoSweepLoop();
+        else stopNeoSweepLoop();
+        startNeoAmbientLoop();
+      } else {
+        stopNeoSweepLoop();
+        stopNeoAmbientLoop();
+      }
+    }
+    function setNeoStaminaBar(barId, valId, remainingMs, maxSeconds) {
+      setText(valId, staminaPair(remainingMs, maxSeconds));
+      const bar = document.getElementById(barId);
+      if (!bar) return;
+      const n = number(remainingMs);
+      const maxMs = Math.max(1, maxSeconds * 1000);
+      const pct = n === null ? 0 : Math.max(0, Math.min(100, (n / maxMs) * 100));
+      bar.style.width = pct.toFixed(1) + '%';
+      const tone = n === null ? 'info' : (pct <= 5 ? 'bad' : (pct <= 20 ? 'warn' : 'ok'));
+      bar.style.background = tone === 'bad'
+        ? 'var(--red)'
+        : (tone === 'warn' ? 'var(--amber)' : (tone === 'ok' ? 'var(--green)' : 'var(--accent)'));
+    }
+    function setNeoRadarChip(id, prefix, highlight) {
+      const node = document.getElementById(id);
+      if (!node) return;
+      const strong = node.querySelector('strong');
+      if (strong) {
+        const nextText = value(highlight);
+        if (strong.textContent !== nextText) strong.textContent = nextText;
+      } else {
+        node.textContent = prefix + ' ' + value(highlight);
+      }
+    }
+    function syncNeoHud(s) {
+      // Restart purely visual 3s sync progress bar (zero extra network requests)
+      const syncBar = document.getElementById('neoSyncBar');
+      if (syncBar) {
+        syncBar.classList.remove('running');
+        void syncBar.offsetWidth;
+        if (isPageVisibleForRefresh()) syncBar.classList.add('running');
+      }
+
+      // Alerts container visibility (avoid blank gap when no alert active)
+      const alertsNode = document.getElementById('neoAlerts');
+      if (alertsNode) {
+        const authHidden = Boolean(document.getElementById('authPanel')?.hidden);
+        const battleHidden = Boolean(document.getElementById('battlePanel')?.hidden);
+        const exitHidden = Boolean(document.getElementById('lastExitPanel')?.hidden);
+        alertsNode.hidden = authHidden && battleHidden && exitHidden;
+      }
+
+      // Live Mode Beacon
+      const modeBadge = document.getElementById('neoLiveModeBadge');
+      const modeText = document.getElementById('neoLiveModeText');
+      const inBattle = Boolean(!document.getElementById('battlePanel')?.hidden);
+      const needsAuth = Boolean(s.auth?.needsReauth);
+      const hasErr = Boolean(s.runner?.lastError);
+      const inGame = Boolean(s.game?.inGame);
+      let badgeTone = 'info';
+      let badgeLabel = '待机中';
+      if (needsAuth) { badgeTone = 'warn'; badgeLabel = '需要授权'; }
+      else if (inBattle) { badgeTone = 'bad'; badgeLabel = '战斗交火'; }
+      else if (hasErr) { badgeTone = 'bad'; badgeLabel = '运行异常'; }
+      else if (inGame) { badgeTone = 'ok'; badgeLabel = '游戏在线'; }
+      else if (s.runner?.running) { badgeTone = 'info'; badgeLabel = '运行待命'; }
+      if (modeBadge) modeBadge.className = 'neo-mode-badge ' + badgeTone;
+      if (modeText && modeText.textContent !== badgeLabel) modeText.textContent = badgeLabel;
+
+      // KPI 1: Account & Online
+      const roleSelf = inGame ? s.self : (s.lastKnown?.self || s.self);
+      const roleStamina = inGame ? s.stamina : (s.lastKnown?.stamina || s.stamina);
+      const loggedIn = Boolean(s.session?.authenticated);
+      setText('neoKpiAccountName', roleSelf?.name || s.self?.name || s.session?.userId || '--');
+      setText('neoKpiOnlineTag', inGame ? 'IN-GAME' : (loggedIn ? 'STANDBY' : 'OFFLINE'));
+      setText('neoKpiAuthPill', loggedIn ? '已登录' : '未登录');
+      setClass('neoKpiAuthPill', loggedIn ? 'ok' : 'bad');
+      const coordText = inGame ? pointCoordText(s.self) : '--';
+      setText('neoKpiCoord', '坐标 ' + coordText);
+
+      // KPI 2: Vital HP & Drop (respecting invulnerability)
+      const invulnMs = inGame ? number(s.self?.invulnerableRemainingMs) : null;
+      const hpBar = document.getElementById('neoKpiHpBar');
+      if (invulnMs !== null && invulnMs > 0) {
+        const invText = '无敌 ' + invulnerableText(invulnMs);
+        setText('neoKpiHpVal', invText);
+        setClass('neoKpiHpVal', 'info');
+        if (hpBar) { hpBar.style.width = '100%'; hpBar.className = 'neo-kpi-bar-fill info'; }
+      } else {
+        const hpNum = number(roleSelf?.hp);
+        setText('neoKpiHpVal', hpNum === null ? '--' : ('HP ' + Math.max(0, Math.round(hpNum))));
+        const tone = hpNum === null ? 'muted' : hpAttrs(hpNum).className;
+        setClass('neoKpiHpVal', inGame ? tone : 'muted');
+        if (hpBar) {
+          hpBar.style.width = hpNum === null ? '0%' : (Math.max(0, Math.min(100, hpNum)) + '%');
+          hpBar.className = 'neo-kpi-bar-fill ' + (inGame ? tone : 'info');
+        }
+      }
+      setText('neoKpiDropVal', 'Drop ' + integer(roleSelf?.drop));
+
+      // KPI 3: Stamina 5s / 1h / 1d
+      setNeoStaminaBar('neoKpiSta5Bar', 'neoKpiSta5Val', roleStamina?.remaining5s, 10);
+      setNeoStaminaBar('neoKpiSta1hBar', 'neoKpiSta1hVal', roleStamina?.remaining1h, 3000);
+      setNeoStaminaBar('neoKpiSta1dBar', 'neoKpiSta1dVal', roleStamina?.remaining1d, 20000);
+
+      // KPI 4 & 5: Current Session & Today Stats (UC-014: integer coins only)
+      const currentSession = s.stats?.currentSession || {};
+      const todayStats = s.stats?.today || {};
+      const { online } = panelSessionFlags(s);
+      setText('neoKpiSessionLabel', online ? '本次游戏' : '上次游戏');
+      setText('neoKpiSessionDur', durationClock(currentSession.durationMs));
+      setText('neoKpiSessionCoins', 'Coin ' + integer(currentSession.coinsGained));
+      setText('neoKpiSessionKills', 'Kill ' + integer(currentSession.kills));
+      setText('neoKpiSessionSta', 'STA ' + spentStaminaUnit(currentSession.staminaSpentMs));
+
+      setText('neoKpiTodayDur', durationClock(todayStats.inGameDurationMs));
+      setText('neoKpiTodayCoins', 'Coin ' + integer(todayStats.coinsGained));
+      setText('neoKpiTodayKills', 'Kill ' + integer(todayStats.kills));
+      setText('neoKpiTodaySta', 'STA ' + spentStaminaUnit(todayStats.staminaSpentMs));
+
+      // KPI 6: Network & Transport
+      const th = s.network?.transportHealth || null;
+      setText('neoKpiNetMode', transportModeText(th));
+      const latMs = number(th?.latency?.recentMs ?? th?.latency?.p50Ms);
+      setText('neoKpiNetLatency', latMs === null ? '--' : (Math.round(latMs) + 'ms'));
+      setClass('neoKpiNetLatency', latMs === null ? 'muted' : (transportHealthClass(th) || 'ok'));
+      const lossRate = number(th?.frameLoss?.rate);
+      setText('neoKpiNetLoss', lossRate === null ? '丢帧 --' : ('丢帧 ' + (lossRate * 100).toFixed(1) + '%'));
+      setText('neoKpiSourceIp', '出口 ' + value(s.network?.sourceIp));
+
+      // Radar HUD Corner Chips
+      setNeoRadarChip('neoRadarCoords', 'POS', coordText);
+      const vr = number(s.nearby?.vr);
+      const ar = number(s.nearby?.ar);
+      const rangeStr = vr !== null
+        ? (Math.round(vr / 100) + 'm' + (ar !== null ? ' / ATK ' + Math.round(ar / 100) + 'm' : ''))
+        : '--';
+      setNeoRadarChip('neoRadarRanges', 'RANGE', rangeStr);
+      const primaryTarget = panelTargetRoles(s)?.primary || activeTarget(s);
+      const targetStr = primaryTarget ? targetLabel(primaryTarget) : '无锁定目标';
+      setNeoRadarChip('neoRadarTargetChip', 'LOCK', targetStr);
+      const coinCount = Array.isArray(s.nearby?.c) ? s.nearby.c.length : 0;
+      const playerCount = Array.isArray(s.nearby?.p) ? s.nearby.p.length : 0;
+      setNeoRadarChip('neoRadarCountsChip', 'SCAN', '金币 ' + coinCount + ' · 玩家 ' + playerCount);
+
+      syncNeoFoldAllButton();
+    }
+    function syncNeoStatusError(err) {
+      const message = String(err?.message || '请求失败');
+      const modeBadge = document.getElementById('neoLiveModeBadge');
+      const modeText = document.getElementById('neoLiveModeText');
+      if (modeBadge) {
+        modeBadge.className = 'neo-mode-badge bad';
+        modeBadge.title = message;
+      }
+      if (modeText) {
+        modeText.textContent = /401|unauth/i.test(message) ? '鉴权失败' : '同步异常';
+      }
+    }
+    function initNeoHud() {
+      // Load persisted theme & radar sweep preference
+      try {
+        const savedTheme = localStorage.getItem(NEO_THEME_KEY);
+        if (savedTheme && Object.prototype.hasOwnProperty.call(NEO_THEMES, savedTheme)) {
+          applyNeoTheme(savedTheme);
+        }
+        const savedSweep = localStorage.getItem(NEO_SWEEP_KEY);
+        if (savedSweep === '0') neoRadarSweepEnabled = false;
+      } catch (_) {}
+      syncNeoSweepButton();
+      syncNeoFoldAllButton();
+
+      // Theme buttons
+      document.querySelectorAll('.neo-theme-dot[data-neo-theme]').forEach(btn => {
+        btn.addEventListener('click', () => applyNeoTheme(btn.dataset.neoTheme));
+      });
+
+      // Radar sweep toggle
+      document.getElementById('neoSweepToggle')?.addEventListener('click', () => {
+        neoRadarSweepEnabled = !neoRadarSweepEnabled;
+        try { localStorage.setItem(NEO_SWEEP_KEY, neoRadarSweepEnabled ? '1' : '0'); } catch (_) {}
+        syncNeoSweepButton();
+        if (neoLastRadarScene) paintNeoTargetMapScene(neoLastRadarScene, neoLastRadarMarkers);
+        syncNeoAmbientAndSweep();
+      });
+
+      // Expand / Collapse all panels toggle
+      document.getElementById('neoFoldAllToggle')?.addEventListener('click', () => {
+        const btn = document.getElementById('neoFoldAllToggle');
+        const collapseAll = (btn?.dataset?.nextFold || 'collapse') === 'collapse';
+        document.querySelectorAll('section[data-panel-key]').forEach(panel => {
+          if (panel.hidden) return;
+          const key = panel.dataset.panelKey;
+          if (!key) return;
+          panelCollapseState[key] = collapseAll;
+          syncPanelCollapse(panel);
+        });
+        persistPanelCollapseState();
+        syncNeoFoldAllButton();
+      });
+
+      // Keep fold-all button label synced when individual panel heads are clicked
+      document.querySelectorAll('section[data-panel-key] .panel-head').forEach(head => {
+        head.addEventListener('click', () => setTimeout(syncNeoFoldAllButton, 0));
+      });
+
+      // KPI card click -> jump to and flash target panel
+      document.querySelectorAll('.neo-kpi[data-jump-panel]').forEach(card => {
+        const jump = () => {
+          const key = card.dataset.jumpPanel;
+          const target = key ? document.querySelector('section[data-panel-key="' + key + '"]') : null;
+          if (!target) return;
+          if (target.classList.contains('panel-collapsed')) {
+            panelCollapseState[key] = false;
+            syncPanelCollapse(target);
+            persistPanelCollapseState();
+            syncNeoFoldAllButton();
+          }
+          target.scrollIntoView({ behavior: neoMotionAllowed() ? 'smooth' : 'auto', block: 'nearest' });
+          target.classList.remove('neo-jump-highlight');
+          void target.offsetWidth;
+          target.classList.add('neo-jump-highlight');
+        };
+        card.addEventListener('click', jump);
+        card.addEventListener('keydown', ev => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); jump(); }
+        });
+      });
+
+      // Tactile mouse spotlight tracking on glass panels & KPI cards
+      if (neoMotionAllowed()) {
+        document.querySelectorAll('section, .neo-kpi').forEach(el => {
+          el.addEventListener('pointermove', ev => {
+            const rect = el.getBoundingClientRect();
+            el.style.setProperty('--mx', (ev.clientX - rect.left).toFixed(1) + 'px');
+            el.style.setProperty('--my', (ev.clientY - rect.top).toFixed(1) + 'px');
+          }, { passive: true });
+        });
+      }
+
+      // Preserve URL token when switching back to classic view
+      const switchLink = document.getElementById('panelSwitchLink');
+      if (switchLink && params.get('token')) {
+        const switchUrl = new URL(switchLink.getAttribute('href') || '/', location.origin);
+        switchUrl.searchParams.set('token', params.get('token'));
+        switchLink.href = switchUrl.pathname + switchUrl.search;
+      }
+
+      syncNeoAmbientAndSweep();
+    }
+  `;
+}
+
+function buildBrowserlessWebPanelNeoScript() {
+  const classicHtml = renderBrowserlessWebPanel();
+  const match = classicHtml.match(/<script>([\s\S]*?)<\/script>/);
+  if (!match) throw new Error('failed to extract classic web panel script');
+  let script = match[1];
+  const replacements = [
+    [
+      "const PANEL_COLLAPSE_KEY = 'graspRatBrowserlessPanelCollapsedV1';",
+      "const PANEL_COLLAPSE_KEY = 'graspRatBrowserlessPanelNeoCollapsedV1';"
+    ],
+    [
+      "function paintTargetMapScene(scene, markers) {",
+      "function paintTargetMapScene(scene, markers) {\n      if (typeof paintNeoTargetMapScene === 'function') {\n        paintNeoTargetMapScene(scene, markers);\n        return;\n      }"
+    ],
+    [
+      "      setText('actionTitleMeta', panelSessionFlags(s).online ? actionTitleText(s) : offlineActionTitleText(s));\n      updateCountdownNodes();\n    }",
+      "      setText('actionTitleMeta', panelSessionFlags(s).online ? actionTitleText(s) : offlineActionTitleText(s));\n      updateCountdownNodes();\n      syncNeoHud(s);\n    }"
+    ],
+    [
+      "      autoRefreshTimer = setInterval(() => requestStatusRefresh(true), AUTO_REFRESH_MS);\n      if (!countdownTimer) countdownTimer = setInterval(updateCountdownNodes, 1000);\n    }",
+      "      autoRefreshTimer = setInterval(() => requestStatusRefresh(true), AUTO_REFRESH_MS);\n      if (!countdownTimer) countdownTimer = setInterval(updateCountdownNodes, 1000);\n      syncNeoAmbientAndSweep();\n    }"
+    ],
+    [
+      "    function stopAutoRefresh() {\n      cancelMapMarkerAnimation(true);",
+      "    function stopAutoRefresh() {\n      cancelMapMarkerAnimation(true);\n      stopNeoSweepLoop();\n      stopNeoAmbientLoop();"
+    ],
+    [
+      "    function showStatusError(err) {\n      const message = String(err?.message || '请求失败');\n      setClass('stamp', 'bad');\n      const stampNode = document.getElementById('stamp');\n      if (stampNode) stampNode.title = message;\n    }",
+      "    function showStatusError(err) {\n      const message = String(err?.message || '请求失败');\n      setClass('stamp', 'bad');\n      const stampNode = document.getElementById('stamp');\n      if (stampNode) stampNode.title = message;\n      syncNeoStatusError(err);\n    }"
+    ],
+    [
+      "    const panelSwitchLink = document.getElementById('panelSwitchLink');\n    if (panelSwitchLink && params.get('token')) {\n      const switchUrl = new URL(panelSwitchLink.getAttribute('href') || '/neo', location.origin);\n      switchUrl.searchParams.set('token', params.get('token'));\n      panelSwitchLink.href = switchUrl.pathname + switchUrl.search;\n    }\n    syncAutoRefreshForVisibility();",
+      renderBrowserlessWebPanelNeoExtensionScript() + "\n    initNeoHud();\n    syncAutoRefreshForVisibility();"
+    ]
+  ];
+  for (const [from, to] of replacements) {
+    if (!script.includes(from)) {
+      throw new Error('neo web panel script anchor missing: ' + from.slice(0, 60));
+    }
+    script = script.replace(from, to);
+  }
+  return script;
+}
+
+function renderBrowserlessWebPanelNeo() {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>囤囤鼠历险记Bot · NEO HUD</title>
+  <link rel="icon" href="${BROWSERLESS_WEB_PANEL_ICON}">
+  <style>${renderBrowserlessWebPanelNeoCss()}</style>
+</head>
+<body class="panel-collapse-initializing">
+  ${renderBrowserlessWebPanelNeoBody()}
+  <script>${buildBrowserlessWebPanelNeoScript()}</script>
 </body>
 </html>`;
 }
@@ -4899,5 +6719,6 @@ module.exports = {
   restartDrainBlockedReasonTextCore,
   targetAuthoritySourceTextCore,
   transportMetricValueClassCore,
-  renderBrowserlessWebPanel
+  renderBrowserlessWebPanel,
+  renderBrowserlessWebPanelNeo
 };

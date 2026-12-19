@@ -256,7 +256,8 @@ const {
   restartDrainBlockedReasonTextCore,
   targetAuthoritySourceTextCore,
   transportMetricValueClassCore,
-  renderBrowserlessWebPanel
+  renderBrowserlessWebPanel,
+  renderBrowserlessWebPanelNeo
 } = require('./browserless/web-panel');
 const {
   createSourceIpController
@@ -36078,6 +36079,72 @@ async function runSelfTest() {
         }
       },
       '401|200|true|true|true|200|true|12|true|true|true|200|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|200|true|1'),
+    checkCase('browserless neo web panel preserves all classic information and routes cleanly alongside classic',
+      async () => {
+        const handle = await startStatusServer({
+          host: '127.0.0.1',
+          port: 0,
+          webToken: 'neo-panel-token',
+          getStatus: () => ({ ok: true })
+        });
+        try {
+          const base = `http://127.0.0.1:${handle.port}`;
+          const [classicRes, neoRes, v2Res, apiDenied] = await Promise.all([
+            fetch(`${base}/`),
+            fetch(`${base}/neo`),
+            fetch(`${base}/v2`),
+            fetch(`${base}/api/panel-status`)
+          ]);
+          const classicHtml = await classicRes.text();
+          const neoHtml = await neoRes.text();
+          const v2Html = await v2Res.text();
+          const extractIds = html => new Set(
+            [...html.slice(0, html.indexOf('<script>')).matchAll(/\bid="([^"]+)"/g)].map(m => m[1])
+          );
+          const extractPanels = html => new Set(
+            [...html.slice(0, html.indexOf('<script>')).matchAll(/\bdata-panel-key="([^"]+)"/g)].map(m => m[1])
+          );
+          const classicIds = extractIds(classicHtml);
+          const neoIds = extractIds(neoHtml);
+          const missingIds = [...classicIds].filter(id => !neoIds.has(id));
+          const classicPanels = extractPanels(classicHtml);
+          const neoPanels = extractPanels(neoHtml);
+          const missingPanels = [...classicPanels].filter(p => !neoPanels.has(p));
+          const neoScript = neoHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
+          let neoScriptOk = Boolean(neoScript);
+          try {
+            const VmScript = require('vm').Script;
+            new VmScript(neoScript);
+          } catch (_) {
+            neoScriptOk = false;
+          }
+          return [
+            classicRes.status,
+            neoRes.status,
+            v2Res.status,
+            apiDenied.status,
+            neoHtml === v2Html,
+            neoHtml === renderBrowserlessWebPanelNeo(),
+            neoScriptOk,
+            missingIds.length === 0,
+            missingPanels.length === 0 && neoPanels.size === 14,
+            neoHtml.includes(`id="webVersion">${BROWSERLESS_WEB_PANEL_VERSION}</dd>`),
+            /AUTO_REFRESH_MS\s*=\s*3000/.test(neoHtml),
+            /document\.visibilityState\s*===\s*'visible'/.test(neoHtml),
+            !/hasFocus/.test(neoHtml),
+            !/:last-child[^}]*padding-right\s*:\s*0/.test(neoHtml),
+            /\.high-drop-cell\{[^}]*padding-right:\d+px/.test(neoHtml),
+            /\.nearby-cell\{[^}]*padding-right:\d+px/.test(neoHtml),
+            /map-expand-icon/.test(neoHtml) && /map-collapse-icon/.test(neoHtml),
+            neoHtml.includes('graspRatBrowserlessPanelNeoCollapsedV1'),
+            classicHtml.includes('href="/neo"') && neoHtml.includes('href="/"'),
+            neoHtml.includes('data-neo-theme="emerald"') && neoHtml.includes('id="neoSweepToggle"')
+          ].join('|');
+        } finally {
+          await handle.close();
+        }
+      },
+      '200|200|200|401|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true'),
     checkCase('browserless web panel presents remote snapshot profit navigation as movement',
       () => {
         const panelHtml = renderBrowserlessWebPanel();

@@ -7,7 +7,8 @@ const { buildCompactBrowserlessStatus } = require('./state-file');
 const { redactStructuredSecrets } = require('./session-client');
 const {
   BROWSERLESS_WEB_PANEL_VERSION,
-  renderBrowserlessWebPanel
+  renderBrowserlessWebPanel,
+  renderBrowserlessWebPanelNeo
 } = require('./web-panel');
 
 function isLoopbackHost(host) {
@@ -200,6 +201,10 @@ function createStatusServer(options = {}) {
       const config = statusServerConfig(options, server, webToken);
       if (req.method === 'GET' && parsed.pathname === '/') {
         sendHtml(res, 200, renderBrowserlessWebPanel());
+        return;
+      }
+      if (req.method === 'GET' && (parsed.pathname === '/neo' || parsed.pathname === '/v2')) {
+        sendHtml(res, 200, renderBrowserlessWebPanelNeo());
         return;
       }
       if (req.method === 'GET' && parsed.pathname === '/api/health') {
